@@ -183,6 +183,8 @@ export interface Component {
   params: ComponentParams;
   /** Reference designator, e.g. B1, F3, CB12 */
   ref: string;
+  /** Clockwise rotation of the symbol on the schematic, degrees */
+  rotation?: 0 | 90 | 180 | 270;
 }
 
 export type InsulationTemp = 70 | 85 | 90 | 105;

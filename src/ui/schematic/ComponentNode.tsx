@@ -1,5 +1,5 @@
-import { Handle, Position, type NodeProps, type Node } from '@xyflow/react';
-import { memo } from 'react';
+import { Handle, Position, useUpdateNodeInternals, type NodeProps, type Node } from '@xyflow/react';
+import { memo, useEffect, useRef } from 'react';
 import { CONDUCTOR_COLOURS } from '../../data/cableTables';
 import type { Component } from '../../model/types';
 import { nodeSize, portPositions } from './layout';
@@ -15,10 +15,20 @@ const POSITION: Record<string, Position> = {
   bottom: Position.Bottom,
 };
 
-function ComponentNodeInner({ data, selected }: NodeProps<ComponentNodeType>) {
+function ComponentNodeInner({ id, data, selected }: NodeProps<ComponentNodeType>) {
   const { component, errors, warnings } = data;
   const { width, height } = nodeSize(component);
   const ports = portPositions(component);
+  // Terminals move when the symbol is rotated or its terminal list changes; cables must follow.
+  const updateNodeInternals = useUpdateNodeInternals();
+  const layoutKey = ports.map((p) => `${p.id}:${p.x},${p.y}`).join('|');
+  const lastLayout = useRef(layoutKey);
+  useEffect(() => {
+    // Not on first mount: React Flow measures new nodes itself, and refreshing early upsets the initial fit.
+    if (lastLayout.current === layoutKey) return;
+    lastLayout.current = layoutKey;
+    updateNodeInternals(id);
+  }, [id, layoutKey, updateNodeInternals]);
   return (
     <div className={`component-node${selected ? ' selected' : ''}${errors ? ' has-error' : warnings ? ' has-warning' : ''}`} style={{ width, height }}>
       <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} className="symbol">

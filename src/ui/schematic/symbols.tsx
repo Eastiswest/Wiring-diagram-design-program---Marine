@@ -1,5 +1,8 @@
-import type { ReactElement } from 'react';
+import { createContext, useContext, type ReactElement } from 'react';
 import type { Component } from '../../model/types';
+
+/** Rotation of the symbol being drawn, so that text can stay readable. */
+const RotationContext = createContext(0);
 
 interface Props {
   component: Component;
@@ -15,15 +18,36 @@ function Box({ width, height, rx = 4 }: { width: number; height: number; rx?: nu
 }
 
 function Text({ x, y, children, size = 11, anchor = 'middle', weight }: { x: number; y: number; children: string; size?: number; anchor?: 'start' | 'middle' | 'end'; weight?: number }) {
+  // Upside-down text is turned back upright; at a quarter turn it reads along the symbol, as on a drawing.
+  const flipped = useContext(RotationContext) === 180;
+  const a = flipped ? (anchor === 'start' ? 'end' : anchor === 'end' ? 'start' : 'middle') : anchor;
   return (
-    <text x={x} y={y} fontSize={size} textAnchor={anchor} fontFamily="Inter, system-ui, sans-serif" fill={stroke} fontWeight={weight}>
+    <text x={x} y={y} fontSize={size} textAnchor={a} fontFamily="Inter, system-ui, sans-serif" fill={stroke} fontWeight={weight} transform={flipped ? `rotate(180 ${x} ${y})` : undefined} dy={flipped ? size * 0.7 : undefined}>
       {children}
     </text>
   );
 }
 
-/** Draw the schematic symbol for a component. Pure SVG so it is reused for export. */
+/**
+ * Draw the schematic symbol for a component at its rotation. `width` and
+ * `height` are the placed (rotated) size. Pure SVG so it is reused for export.
+ */
 export function Symbol({ component, width, height }: Props): ReactElement {
+  const rotation = component.rotation ?? 0;
+  const quarter = rotation === 90 || rotation === 270;
+  const w = quarter ? height : width;
+  const h = quarter ? width : height;
+  const transform = rotation === 90 ? `translate(${h} 0) rotate(90)` : rotation === 180 ? `translate(${w} ${h}) rotate(180)` : rotation === 270 ? `translate(0 ${w}) rotate(270)` : undefined;
+  return (
+    <RotationContext.Provider value={rotation}>
+      <g transform={transform}>
+        <BaseSymbol component={component} width={w} height={h} />
+      </g>
+    </RotationContext.Provider>
+  );
+}
+
+function BaseSymbol({ component, width, height }: Props): ReactElement {
   const p = component.params;
   const cx = width / 2;
   const cy = height / 2;

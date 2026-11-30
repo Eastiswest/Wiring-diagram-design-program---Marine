@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { demoProject } from '../model/demo';
 import { portDef } from '../model/catalogue';
-import { attachedTerminalFuses, nodeSize, studPosition } from '../ui/schematic/layout';
+import { attachedTerminalFuses, nodeSize, rotatedOrigin, studPosition } from '../ui/schematic/layout';
 import { makeCable, makeComponent, validateProject } from '../model/project';
 import type { Cable, CableParams, Component, ComponentParams, ComponentType, Project, RulebookSettings, VesselInfo } from '../model/types';
 
@@ -31,6 +31,8 @@ interface State {
   /** Paste the clipboard, offset from the originals; returns the number of components pasted */
   paste: () => number;
   duplicateSelection: () => number;
+  /** Rotate the selected components a quarter turn about their own centres; returns how many turned */
+  rotateSelection: (direction?: 1 | -1) => number;
   /** Add another battery of the same spec and bank, wired in parallel with the given one */
   addParallelBattery: (id: string) => Component | undefined;
   /** Bolt an MRBF fuse onto the battery's positive stud */
@@ -103,6 +105,7 @@ export const useProject = create<State>((set, get) => ({
     get().commit((d) => {
       for (const c of clipboard.components) {
         const copy = makeComponent({ ...d, components: [...d.components, ...newComponents] }, c.type, c.x + 40, c.y + 40, clone(c.params));
+        copy.rotation = c.rotation;
         idMap.set(c.id, copy.id);
         newComponents.push(copy);
       }
@@ -121,6 +124,30 @@ export const useProject = create<State>((set, get) => ({
       selection: { componentIds: newComponents.map((c) => c.id), cableIds: newCables.map((w) => w.id) },
     });
     return newComponents.length;
+  },
+  rotateSelection: (direction = 1) => {
+    const { selection, project } = get();
+    const ids = new Set(selection.componentIds);
+    if (!project.components.some((c) => ids.has(c.id))) return 0;
+    get().commit((d) => {
+      const turn = (c: Component) => {
+        const rotation = ((((c.rotation ?? 0) + 90 * direction) % 360) + 360) % 360 as 0 | 90 | 180 | 270;
+        Object.assign(c, rotatedOrigin(c, rotation));
+        c.rotation = rotation;
+      };
+      for (const c of d.components) {
+        if (!ids.has(c.id)) continue;
+        turn(c);
+        // A fuse bolted to the battery stud turns with the battery and stays on the terminal.
+        if (c.type === 'battery') {
+          for (const f of attachedTerminalFuses(d, c.id)) {
+            if (!ids.has(f.id)) turn(f);
+            Object.assign(f, studPosition(c, f));
+          }
+        }
+      }
+    });
+    return ids.size;
   },
   duplicateSelection: () => {
     if (!get().copySelection()) return 0;

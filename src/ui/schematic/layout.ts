@@ -14,7 +14,17 @@ export interface PortPosition extends PortDef {
 
 const PORT_PITCH = 20;
 
+const quarterTurns = (component: Component) => (((component.rotation ?? 0) / 90) % 4 + 4) % 4;
+const ROTATED_SIDE: Record<Side, Side> = { left: 'top', top: 'right', right: 'bottom', bottom: 'left' };
+
+/** Size of the symbol as placed on the schematic, after rotation. */
 export function nodeSize(component: Component): NodeSize {
+  const base = baseSize(component);
+  return quarterTurns(component) % 2 === 1 ? { width: base.height, height: base.width } : base;
+}
+
+/** Size of the symbol before rotation; the symbol itself is always drawn in this frame. */
+export function baseSize(component: Component): NodeSize {
   const def = CATALOGUE[component.type];
   const ports = portsOf(component);
   const count = (side: Side) => ports.filter((p) => p.side === side).length;
@@ -26,8 +36,20 @@ export function nodeSize(component: Component): NodeSize {
   };
 }
 
+/** Terminal positions on the schematic, after rotation. */
 export function portPositions(component: Component): PortPosition[] {
-  const { width, height } = nodeSize(component);
+  const { width, height } = baseSize(component);
+  let ports = basePortPositions(component);
+  for (let i = 0; i < quarterTurns(component); i++) {
+    // One clockwise quarter turn of a frame that is w wide and h high.
+    const h = i % 2 === 0 ? height : width;
+    ports = ports.map((p) => ({ ...p, x: h - p.y, y: p.x, side: ROTATED_SIDE[p.side] }));
+  }
+  return ports;
+}
+
+function basePortPositions(component: Component): PortPosition[] {
+  const { width, height } = baseSize(component);
   const ports = portsOf(component);
   const out: PortPosition[] = [];
   for (const side of ['left', 'right', 'top', 'bottom'] as Side[]) {
@@ -89,4 +111,13 @@ export function attachedTerminalFuses(project: Project, batteryId: string): Comp
     if (bat && fuse) ids.add(fuse.component);
   }
   return project.components.filter((c) => ids.has(c.id));
+}
+
+/** Top-left corner that keeps a component's centre where it is when it is turned to a new rotation. */
+export function rotatedOrigin(component: Component, rotation: 0 | 90 | 180 | 270): { x: number; y: number } {
+  const before = nodeSize(component);
+  const after = nodeSize({ ...component, rotation });
+  const cx = component.x + before.width / 2;
+  const cy = component.y + before.height / 2;
+  return { x: Math.round((cx - after.width / 2) / 10) * 10, y: Math.round((cy - after.height / 2) / 10) * 10 };
 }

@@ -45,6 +45,7 @@ export function App() {
   const copySelection = useProject((s) => s.copySelection);
   const paste = useProject((s) => s.paste);
   const duplicateSelection = useProject((s) => s.duplicateSelection);
+  const rotateSelection = useProject((s) => s.rotateSelection);
   const analysis = useAnalysis();
   const [showNew, setShowNew] = useState(false);
   const [message, setMessage] = useState<string | undefined>();
@@ -54,6 +55,10 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       if (isEditable(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
+      if (!mod && !e.altKey && e.key.toLowerCase() === 'r' && useProject.getState().view === 'schematic') {
+        if (rotateSelection(e.shiftKey ? -1 : 1)) e.preventDefault();
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -78,7 +83,7 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [undo, redo, project, copySelection, paste, duplicateSelection]);
+  }, [undo, redo, project, copySelection, paste, duplicateSelection, rotateSelection]);
 
   useEffect(() => {
     if (!message) return;

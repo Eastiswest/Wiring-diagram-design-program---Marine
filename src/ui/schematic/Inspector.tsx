@@ -91,6 +91,7 @@ function ComponentInspector({ component, analysis }: { component: Component; ana
   const removeComponents = useProject((s) => s.removeComponents);
   const addParallelBattery = useProject((s) => s.addParallelBattery);
   const addTerminalFuse = useProject((s) => s.addTerminalFuse);
+  const rotateSelection = useProject((s) => s.rotateSelection);
   const commit = useProject((s) => s.commit);
   const def = CATALOGUE[component.type];
   const p = component.params;
@@ -202,6 +203,10 @@ function ComponentInspector({ component, analysis }: { component: Component; ana
         <h4>Findings</h4>
         <ChecksFor checks={checks} />
       </section>
+      <div className="row-inline">
+        <button onClick={() => rotateSelection(1)} title="Rotate a quarter turn clockwise (R). Shift+R turns it the other way.">Rotate (R)</button>
+        <span className="muted">{component.rotation ?? 0}°</span>
+      </div>
       <button className="danger" onClick={() => removeComponents([component.id])}>Delete component</button>
     </div>
   );
@@ -292,7 +297,7 @@ export function Inspector({ analysis }: Props) {
     <aside className="inspector">
       <div className="inspector-body">
         <h3>{total > 1 ? `${total} items selected` : 'Nothing selected'}</h3>
-        <p className="muted">{total > 1 ? 'Press Delete to remove them, Ctrl+C / Ctrl+V to copy and paste them, or Ctrl+D to duplicate. Select a single item to edit it.' : 'Select a component or cable to edit its parameters and see its sizing and findings. Ctrl+C / Ctrl+V copies and pastes selected components, Ctrl+D duplicates.'}</p>
+        <p className="muted">{total > 1 ? 'Press Delete to remove them, R to rotate them, Ctrl+C / Ctrl+V to copy and paste them, or Ctrl+D to duplicate. Select a single item to edit it.' : 'Select a component or cable to edit its parameters and see its sizing and findings. R rotates the selected components, Ctrl+C / Ctrl+V copies and pastes them, Ctrl+D duplicates.'}</p>
         <section className="result-block">
           <h4>Design summary</h4>
           <dl>
