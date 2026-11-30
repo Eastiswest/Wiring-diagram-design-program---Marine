@@ -47,6 +47,7 @@ export type ComponentType =
   | 'solar-array'
   | 'mppt'
   | 'dcdc'
+  | 'split-charge-relay'
   | 'charger'
   | 'inverter'
   | 'inverter-charger'
@@ -158,6 +159,10 @@ export interface ComponentParams {
   manualOverride?: boolean;
   /** Remote isolator: where the control switch is */
   controlFrom?: string;
+  /** Split charge relay: voltage sensitive, or switched by an ignition / D+ signal */
+  relayType?: 'vsr' | 'ignition';
+  /** Split charge relay: senses both sides, so a charge source on either side closes it */
+  dualSense?: boolean;
   /** Selector switch position: off, 1, 2 or both */
   position?: 'off' | '1' | '2' | 'both';
   /** Neutral-earth link present (inverters, generators, isolation transformers) */

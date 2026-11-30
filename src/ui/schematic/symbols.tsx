@@ -89,6 +89,28 @@ export function Symbol({ component, width, height }: Props): ReactElement {
           {title}
         </g>
       );
+    case 'split-charge-relay': {
+      const y = 30;
+      const coilY = 44;
+      return (
+        <g>
+          <Box width={width} height={height} />
+          {ref}
+          <Text x={cx} y={12} size={7}>{p.relayType === 'ignition' ? 'SPLIT CHG' : 'VSR'}</Text>
+          <Text x={width - 4} y={12} size={9} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
+          <line x1={8} y1={y} x2={cx - 10} y2={y} stroke={stroke} strokeWidth={2} />
+          <line x1={cx - 10} y1={y} x2={cx + 9} y2={y - 10} stroke={stroke} strokeWidth={2} />
+          <line x1={cx + 10} y1={y} x2={width - 8} y2={y} stroke={stroke} strokeWidth={2} />
+          <circle cx={cx - 10} cy={y} r={2.5} fill={stroke} />
+          <circle cx={cx + 10} cy={y} r={2.5} fill={stroke} />
+          <line x1={cx} y1={y - 5} x2={cx} y2={coilY} stroke={stroke} strokeDasharray="2 2" />
+          <rect x={cx - 10} y={coilY} width={20} height={11} fill="none" stroke={stroke} strokeWidth={1.5} />
+          <line x1={cx - 10} y1={coilY + 11} x2={cx + 10} y2={coilY} stroke={stroke} strokeWidth={1} />
+          <polyline points={`${cx - 10},${coilY + 5.5} ${width / 3},${coilY + 5.5} ${width / 3},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} strokeDasharray={p.relayType === 'ignition' ? undefined : '3 2'} />
+          <polyline points={`${cx + 10},${coilY + 5.5} ${(2 * width) / 3},${coilY + 5.5} ${(2 * width) / 3},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
+        </g>
+      );
+    }
     case 'inverter':
     case 'inverter-charger':
       return (

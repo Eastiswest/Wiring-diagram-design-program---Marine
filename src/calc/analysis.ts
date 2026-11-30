@@ -543,6 +543,13 @@ export function analyse(project: Project): Analysis {
   const chargeIntoBank = new Map<string, number>();
   /** Charge current from regulated chargers only (alternators are limited by battery acceptance). */
   const chargerIntoBank = new Map<string, number>();
+  // While charging, split charge relays are closed: a second network models that state.
+  const relays = comps.filter((c) => c.type === 'split-charge-relay');
+  const relayIds = new Set(relays.map((r) => r.id));
+  const chargeNet = relays.length
+    ? buildNetwork({ ...project, components: comps.map((c) => (c.type === 'split-charge-relay' ? { ...c, params: { ...c.params, closed: true } } : c)) })
+    : net;
+  const allBatteries = comps.filter((c) => c.type === 'battery');
   for (const c of chargeSources) {
     const amps = c.type === 'inverter-charger' ? (c.params.chargerA ?? 0) : (c.params.ratedA ?? 0);
     if (!amps) continue;
@@ -579,8 +586,96 @@ export function analyse(project: Project): Analysis {
         standard: 'general',
       });
     }
-    addCurrent(chargeCurrentOnCable, sup?.hops, amps);
-    addCurrent(chargeCurrentOnCable, ret?.hops, amps);
+    // Per-cable charge current from this source: the largest over all the banks it reaches.
+    const local = new Map<string, number>();
+    const setMax = (hops: Hop[] | undefined, a: number) => {
+      for (const id of cablesOn(hops)) local.set(id, Math.max(local.get(id) ?? 0, a));
+    };
+    setMax(sup?.hops, amps);
+    setMax(ret?.hops, amps);
+    if (sup && relays.length) {
+      const first = byId.get(splitKey(sup.target).component)!;
+      const reached = new Set([first.params.bankId ?? first.id]);
+      for (const other of allBatteries) {
+        const bankId = other.params.bankId ?? other.id;
+        if (reached.has(bankId)) continue;
+        const path = trace(chargeNet, portKey(c.id, 'pos'), (_k, comp, port) => comp.id === other.id && port.id === 'pos');
+        if (!path) continue;
+        const crossings = path.hops.filter((h) => !h.cableId && relayIds.has(splitKey(h.from).component));
+        if (!crossings.length) continue;
+        let limit = amps;
+        let allowed = true;
+        for (const h of crossings) {
+          const relay = byId.get(splitKey(h.from).component)!;
+          // A single-sensing relay only closes when side A is the one being charged.
+          if (splitKey(h.from).port === 'b' && relay.params.dualSense === false) allowed = false;
+          const rating = relay.params.ratedA ?? Infinity;
+          if (amps > rating && !checks.some((x) => x.id === `relay-rating-${relay.id}-${c.id}`)) {
+            checks.push({
+              id: `relay-rating-${relay.id}-${c.id}`,
+              severity: 'warning',
+              message: `${relay.ref} ${relay.params.name} is rated ${rating} A but ${c.ref} ${c.params.name} can deliver ${amps} A through it into a discharged bank.`,
+              componentIds: [relay.id, c.id],
+              cableIds: [],
+              standard: 'BMEA',
+            });
+          }
+          limit = Math.min(limit, rating);
+        }
+        if (!allowed) continue;
+        reached.add(bankId);
+        chargeIntoBank.set(bankId, (chargeIntoBank.get(bankId) ?? 0) + limit);
+        if (c.type !== 'alternator') chargerIntoBank.set(bankId, (chargerIntoBank.get(bankId) ?? 0) + limit);
+        setMax(path.hops, limit);
+        setMax(trace(net, portKey(c.id, 'neg'), (_k, comp, port) => comp.id === other.id && port.id === 'neg')?.hops, limit);
+        assignProtection(chargeNet, path.hops, protectionOnCable);
+      }
+    }
+    for (const [id, a] of local) chargeCurrentOnCable.set(id, (chargeCurrentOnCable.get(id) ?? 0) + a);
+  }
+
+  // ---- Split charge relays ---------------------------------------------------
+  for (const relay of relays) {
+    const rp = relay.params;
+    const wired = (port: string) => project.cables.some((w) => (w.from.component === relay.id && w.from.port === port) || (w.to.component === relay.id && w.to.port === port));
+    const warn = (id: string, message: string, extra: string[] = []) =>
+      checks.push({ id: `relay-${id}-${relay.id}`, severity: 'warning', message, componentIds: [relay.id, ...extra], cableIds: [], standard: 'BMEA' });
+    if (!wired('gnd')) warn('gnd', `${relay.ref} ${rp.name}: the ground terminal is not connected. The relay needs a negative connection to operate.`);
+    if (rp.relayType === 'ignition' && !wired('ign')) warn('ign', `${relay.ref} ${rp.name} is ignition switched but its IGN terminal is not connected.`);
+    const sides = (['a', 'b'] as const).map((port) => {
+      const t = wired(port) ? trace(net, portKey(relay.id, port), (_k, comp, p) => comp.type === 'battery' && p.id === 'pos') : undefined;
+      return { port, t, bat: t ? byId.get(splitKey(t.target).component) : undefined };
+    });
+    for (const side of sides) {
+      if (!side.bat || !side.t) {
+        warn(`side-${side.port}`, `${relay.ref} ${rp.name}: side ${side.port.toUpperCase()} is not connected to a battery.`);
+      } else if (protectionOnPath(net, side.t.hops).length === 0) {
+        warn(
+          `fuse-${side.port}`,
+          `${relay.ref} ${rp.name}: no fuse between side ${side.port.toUpperCase()} and ${side.bat.ref} ${side.bat.params.name}. The link between the banks is fed from a battery at each end and needs protection at both.`,
+          [side.bat.id],
+        );
+      }
+    }
+    const [sa, sb] = sides;
+    if (sa.bat && sb.bat) {
+      const va = sa.bat.params.voltage ?? 12;
+      const vb = sb.bat.params.voltage ?? 12;
+      if ((sa.bat.params.bankId ?? sa.bat.id) === (sb.bat.params.bankId ?? sb.bat.id)) {
+        warn('same-bank', `${relay.ref} ${rp.name} has both sides on the same bank, so it does nothing.`);
+      } else if (Math.abs(va - vb) > 0.5) {
+        checks.push({
+          id: `relay-voltage-${relay.id}`,
+          severity: 'error',
+          message: `${relay.ref} ${rp.name} joins ${sa.bat.ref} (${va} V) to ${sb.bat.ref} (${vb} V).`,
+          componentIds: [relay.id, sa.bat.id, sb.bat.id],
+          cableIds: [],
+          standard: 'general',
+        });
+      } else if ((sa.bat.params.chemistry === 'lifepo4') !== (sb.bat.params.chemistry === 'lifepo4')) {
+        warn('chemistry', `${relay.ref} ${rp.name} parallels a lithium bank with a lead-acid bank while charging. A DC-DC charger is the usual way to charge lithium from an alternator.`, [sa.bat.id, sb.bat.id]);
+      }
+    }
   }
 
   // ---- Battery interconnects --------------------------------------------------

@@ -45,6 +45,12 @@ function internalLinks(component: Component, ports: PortDef[]): [string, string]
   if ((component.type === 'battery-switch' || component.type === 'remote-isolator' || component.type === 'control-switch') && component.params.closed === false) return links;
   // A non-isolated DC-DC converter commons its input and output negatives.
   if (component.type === 'dcdc' && component.params.isolated === false) links.push(['inneg', 'neg']);
+  // A split charge relay only joins its two sides while charging; the charging
+  // analysis builds a second network with `closed` set to model that state.
+  if (component.type === 'split-charge-relay') {
+    if (component.params.closed === true) links.push(['a', 'b']);
+    return links;
+  }
   if (component.type === 'battery-selector') {
     const pos = component.params.position ?? 'both';
     if (pos === '1' || pos === 'both') links.push(['in1', 'out']);

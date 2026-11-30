@@ -71,6 +71,12 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
     { ...ratedA, label: 'Rated output current' },
     { key: 'isolated', label: 'Galvanically isolated (separate input and output negatives)', type: 'checkbox', hint: 'Untick for a non-isolated unit whose negatives are common internally. The tool then treats IN- and OUT- as one terminal.' },
   ],
+  'split-charge-relay': [
+    voltage,
+    { ...ratedA, label: 'Continuous rating', hint: 'Should be at least the output of the largest charge source that feeds through it.' },
+    { key: 'relayType', label: 'Operation', type: 'select', options: [{ value: 'vsr', label: 'Voltage sensitive (VSR)' }, { value: 'ignition', label: 'Ignition / D+ switched' }] },
+    { key: 'dualSense', label: 'Dual sensing (charges either way)', type: 'checkbox', hint: 'Untick if it only closes when side A is being charged.' },
+  ],
   charger: [voltage, { ...ratedA, label: 'Charge current' }],
   inverter: [voltage, { ...ratedW, label: 'Continuous output' }, neLink],
   'inverter-charger': [voltage, { ...ratedW, label: 'Continuous inverter output' }, { key: 'chargerA', label: 'Charger current', type: 'number', unit: 'A' }, neLink],

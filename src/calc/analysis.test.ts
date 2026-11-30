@@ -562,3 +562,73 @@ describe('multi-way MRBF terminal fuse block', () => {
     expect(a.loads.find((l) => l.loadId === windlass.id)!.protection[0].protectionType).toBe('MRBF');
   });
 });
+
+describe('split charge relay', () => {
+  function rig(opts: { houseFuse?: boolean; rating?: number; altOnHouse?: boolean; dualSense?: boolean } = {}) {
+    const p = newProject('t', {}, 'leisure');
+    const start = makeComponent(p, 'battery', 0, 0, { name: 'Start', voltage: 12, capacityAh: 90, chemistry: 'agm', bankId: 'start' });
+    const house = makeComponent(p, 'battery', 0, 0, { name: 'House', voltage: 12, capacityAh: 200, chemistry: 'agm', bankId: 'house' });
+    const alt = makeComponent(p, 'alternator', 0, 0, { ratedA: 80 });
+    const altFuse = makeComponent(p, 'fuse', 0, 0, { rating: 100 });
+    const sFuse = makeComponent(p, 'fuse', 0, 0, { rating: 100 });
+    const hFuse = makeComponent(p, 'fuse', 0, 0, { rating: 100 });
+    const relay = makeComponent(p, 'split-charge-relay', 0, 0, { ratedA: opts.rating ?? 140, dualSense: opts.dualSense ?? true });
+    const lFuse = makeComponent(p, 'fuse', 0, 0, { rating: 15 });
+    const load = makeComponent(p, 'dc-load', 0, 0, { amps: 10, voltage: 12, hoursPerDay: 2 });
+    const neg = makeComponent(p, 'busbar', 0, 0, { netKind: 'dc-', portCount: 6 });
+    p.components.push(start, house, alt, altFuse, sFuse, hFuse, relay, lFuse, load, neg);
+    const w = (a: typeof start, ap: string, b: typeof start, bp: string, len = 1) => {
+      const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
+      p.cables.push(c);
+      return c;
+    };
+    const chargedFirst = opts.altOnHouse ? house : start;
+    w(alt, 'pos', altFuse, 'in', 0.3);
+    w(altFuse, 'out', chargedFirst, 'pos', 0.15);
+    w(alt, 'neg', neg, 'p1');
+    w(start, 'pos', sFuse, 'in', 0.15);
+    w(sFuse, 'out', relay, 'a', 1);
+    let link;
+    if (opts.houseFuse === false) link = w(relay, 'b', house, 'pos', 2);
+    else {
+      link = w(relay, 'b', hFuse, 'out', 2);
+      w(hFuse, 'in', house, 'pos', 0.15);
+    }
+    w(relay, 'gnd', neg, 'p2');
+    w(start, 'neg', neg, 'p3');
+    w(house, 'neg', neg, 'p4');
+    w(house, 'pos', lFuse, 'in', 0.15);
+    w(lFuse, 'out', load, 'pos', 3);
+    w(load, 'neg', neg, 'p5', 3);
+    return { p, relay, link, load };
+  }
+  it('passes alternator charge to the second bank and keeps loads on their own bank', () => {
+    const { p, link, load } = rig();
+    const a = analyse(p);
+    expect(a.checks.filter((c) => c.severity !== 'info').map((c) => c.message)).toEqual([]);
+    expect(a.banks.find((b) => b.bankId === 'start')!.chargeCurrentA).toBe(80);
+    expect(a.banks.find((b) => b.bankId === 'house')!.chargeCurrentA).toBe(80);
+    expect(a.loads.find((l) => l.loadId === load.id)!.bankId).toBe('house');
+    const r = a.cables.find((c) => c.cableId === link.id)!;
+    expect(r.chargeCurrentA).toBe(80);
+    expect(r.loadCurrentA).toBe(0);
+    // Sized to carry the 100 A fuse that protects it.
+    expect(r.ampacityA!).toBeGreaterThanOrEqual(100);
+  });
+  it('limits the passed charge to the relay rating and warns', () => {
+    const { p, relay } = rig({ rating: 60 });
+    const a = analyse(p);
+    expect(a.banks.find((b) => b.bankId === 'house')!.chargeCurrentA).toBe(60);
+    expect(a.checks.some((c) => c.id.startsWith(`relay-rating-${relay.id}`))).toBe(true);
+  });
+  it('wants a fuse at both battery ends of the link', () => {
+    const { p, relay } = rig({ houseFuse: false });
+    expect(analyse(p).checks.some((c) => c.id === `relay-fuse-b-${relay.id}`)).toBe(true);
+  });
+  it('does not back-charge through a single-sensing relay', () => {
+    const { p } = rig({ altOnHouse: true, dualSense: false });
+    const a = analyse(p);
+    expect(a.banks.find((b) => b.bankId === 'house')!.chargeCurrentA).toBe(80);
+    expect(a.banks.find((b) => b.bankId === 'start')!.chargeCurrentA).toBe(0);
+  });
+});

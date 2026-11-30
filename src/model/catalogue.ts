@@ -132,6 +132,22 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
     ],
     description: 'Battery-to-battery charger or voltage converter. Isolated units keep input and output negatives separate; non-isolated units common them internally.',
   },
+  'split-charge-relay': {
+    type: 'split-charge-relay',
+    label: 'Split charge relay (VSR)',
+    category: 'dc-source',
+    refPrefix: 'K',
+    width: 100,
+    height: 76,
+    defaults: { name: 'Split charge relay', voltage: 12, ratedA: 140, relayType: 'vsr', dualSense: true },
+    ports: () => [
+      { id: 'a', label: 'A', kind: 'dc+', side: 'left' },
+      { id: 'b', label: 'B', kind: 'dc+', side: 'right' },
+      { id: 'ign', label: 'IGN', kind: 'dc+', side: 'bottom' },
+      { id: 'gnd', label: 'GND', kind: 'dc-', side: 'bottom' },
+    ],
+    description: 'Joins two battery banks while a charge source is running and separates them otherwise. Voltage sensitive (VSR) or switched by an ignition / D+ signal. Wire A to the bank that is charged first, usually the start battery, B to the second bank, and GND to negative. Loads never draw through it in the analysis.',
+  },
   charger: {
     type: 'charger',
     label: 'Battery charger',
