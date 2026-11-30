@@ -51,6 +51,7 @@ export type ComponentType =
   | 'inverter'
   | 'inverter-charger'
   | 'battery-switch'
+  | 'remote-isolator'
   | 'battery-selector'
   | 'fuse'
   | 'terminal-fuse'
@@ -147,6 +148,14 @@ export interface ComponentParams {
   powerFactor?: number;
   /** Switch state, used when tracing circuits */
   closed?: boolean;
+  /** Remote isolator: latching (motorised or magnetic latch) rather than a continuously energised contactor */
+  latching?: boolean;
+  /** Remote isolator: coil holding current while closed, amps (non-latching types) */
+  holdCurrentA?: number;
+  /** Remote isolator: can be operated by hand at the switch */
+  manualOverride?: boolean;
+  /** Remote isolator: where the control switch is */
+  controlFrom?: string;
   /** Selector switch position: off, 1, 2 or both */
   position?: 'off' | '1' | '2' | 'both';
   /** Neutral-earth link present (inverters, generators, isolation transformers) */

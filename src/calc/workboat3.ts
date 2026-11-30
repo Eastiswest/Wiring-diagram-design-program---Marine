@@ -56,7 +56,7 @@ export function workboatCode3Checks(project: Project, net: Network, loads: LoadC
   const potential = buildNetwork({
     ...project,
     components: project.components.map((c) =>
-      c.type === 'battery-switch' ? { ...c, params: { ...c.params, closed: true } } : c.type === 'battery-selector' ? { ...c, params: { ...c.params, position: 'both' as const } } : c,
+      c.type === 'battery-switch' || c.type === 'remote-isolator' ? { ...c, params: { ...c.params, closed: true } } : c.type === 'battery-selector' ? { ...c, params: { ...c.params, position: 'both' as const } } : c,
     ),
   });
 
@@ -131,7 +131,7 @@ export function workboatCode3Checks(project: Project, net: Network, loads: LoadC
   for (const bank of banks) {
     const fed = dcLoads.filter((l) => l.bankId === bank.bankId);
     if (!fed.length) continue;
-    const withSwitch = fed.filter((l) => componentsOnPath(net, l.supplyPath).some((c) => c.type === 'battery-switch' || c.type === 'battery-selector'));
+    const withSwitch = fed.filter((l) => componentsOnPath(net, l.supplyPath).some((c) => c.type === 'battery-switch' || c.type === 'remote-isolator' || c.type === 'battery-selector'));
     if (withSwitch.length === 0) {
       push(
         `disconnect-${bank.bankId}`,

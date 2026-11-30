@@ -75,6 +75,14 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
   inverter: [voltage, { ...ratedW, label: 'Continuous output' }, neLink],
   'inverter-charger': [voltage, { ...ratedW, label: 'Continuous inverter output' }, { key: 'chargerA', label: 'Charger current', type: 'number', unit: 'A' }, neLink],
   'battery-switch': [ratedA, { key: 'closed', label: 'Closed (on) for calculations', type: 'checkbox' }],
+  'remote-isolator': [
+    ratedA,
+    { key: 'closed', label: 'Closed (on) for calculations', type: 'checkbox' },
+    { key: 'latching', label: 'Latching or motorised (no holding current)', type: 'checkbox', hint: 'Untick for a contactor that is held closed by its coil.' },
+    { key: 'holdCurrentA', label: 'Coil holding current', type: 'number', unit: 'A', step: 0.05, hint: 'Non-latching types only. Counted against the battery it switches, all day.' },
+    { key: 'manualOverride', label: 'Can be operated by hand at the switch', type: 'checkbox' },
+    { key: 'controlFrom', label: 'Controlled from', type: 'text' },
+  ],
   'battery-selector': [
     ratedA,
     {

@@ -116,6 +116,26 @@ export function Symbol({ component, width, height }: Props): ReactElement {
           <Text x={width - 4} y={12} size={9} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
         </g>
       );
+    case 'remote-isolator': {
+      const y = cy - 8;
+      const open = p.closed === false;
+      return (
+        <g>
+          <Box width={width} height={height} />
+          {ref}
+          <line x1={8} y1={y} x2={cx - 10} y2={y} stroke={stroke} strokeWidth={2} />
+          <line x1={cx - 10} y1={y} x2={cx + 10} y2={open ? y - 12 : y - 4} stroke={stroke} strokeWidth={2} />
+          <line x1={cx + 10} y1={y} x2={width - 8} y2={y} stroke={stroke} strokeWidth={2} />
+          <circle cx={cx - 10} cy={y} r={2.5} fill={stroke} />
+          <circle cx={cx + 10} cy={y} r={2.5} fill={stroke} />
+          <line x1={cx} y1={y - 2} x2={cx} y2={cy + 8} stroke={stroke} strokeDasharray="2 2" />
+          <rect x={cx - 9} y={cy + 8} width={18} height={10} fill="none" stroke={stroke} strokeWidth={1.5} />
+          <line x1={cx - 9} y1={cy + 18} x2={cx + 9} y2={cy + 8} stroke={stroke} strokeWidth={1} />
+          <Text x={width - 4} y={12} size={9} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
+          <Text x={cx} y={height - 3} size={7}>{`REMOTE${p.controlFrom ? ` · ${p.controlFrom}` : ''}`}</Text>
+        </g>
+      );
+    }
     case 'battery-selector': {
       const pos = p.position ?? 'both';
       const angle = { off: 180, '1': 225, '2': 315, both: 270 }[pos];

@@ -862,7 +862,7 @@ export function analyse(project: Project): Analysis {
         const reach = reachable(net, portKey(farId, w.from.component === bat.id ? w.to.port : w.from.port));
         const others = [...reach].some((k) => {
           const comp = byId.get(splitKey(k).component);
-          return comp && comp.id !== bat.id && comp.type !== 'starter' && comp.type !== 'battery-switch' && comp.type !== 'battery-selector' && comp.type !== 'junction' && comp.type !== 'terminal-block';
+          return comp && comp.id !== bat.id && comp.type !== 'starter' && comp.type !== 'battery-switch' && comp.type !== 'remote-isolator' && comp.type !== 'battery-selector' && comp.type !== 'junction' && comp.type !== 'terminal-block';
         });
         return others;
       });
@@ -951,6 +951,61 @@ export function analyse(project: Project): Analysis {
         cableIds: [],
         standard: 'general',
       });
+    }
+  }
+
+  // ---- Remote battery isolators ----------------------------------------------
+  for (const sw of comps.filter((c) => c.type === 'remote-isolator')) {
+    const p = sw.params;
+    if (p.manualOverride === false) {
+      checks.push({
+        id: `remote-manual-${sw.id}`,
+        severity: 'warning',
+        message: `${sw.ref} ${p.name} cannot be operated by hand. A remotely controlled battery disconnect switch should also permit safe manual operation at the switch.`,
+        componentIds: [sw.id],
+        cableIds: [],
+        standard: 'ISO13297',
+      });
+    }
+    // A contactor held closed by its coil is a continuous drain on the battery it switches.
+    const hold = p.latching === false ? (p.holdCurrentA ?? 0) : 0;
+    if (p.latching === false && hold <= 0) {
+      checks.push({
+        id: `remote-hold-${sw.id}`,
+        severity: 'info',
+        message: `${sw.ref} ${p.name} is a non-latching type but has no coil holding current entered, so its drain is not in the energy budget.`,
+        componentIds: [sw.id],
+        cableIds: [],
+        standard: 'general',
+      });
+    }
+    if (hold > 0 && p.closed !== false) {
+      const isBat = (_k: string, comp: Component, port: { id: string }) => comp.type === 'battery' && port.id === 'pos';
+      const t = trace(net, portKey(sw.id, 'in'), isBat, { avoidComponents: new Set([sw.id]) }) ?? trace(net, portKey(sw.id, 'out'), isBat, { avoidComponents: new Set([sw.id]) });
+      const bat = t ? byId.get(splitKey(t.target).component) : undefined;
+      if (bat) {
+        const voltage = bat.params.voltage ?? 12;
+        loads.push({
+          loadId: sw.id,
+          ref: sw.ref,
+          name: `${p.name} (coil)`,
+          kind: 'dc',
+          voltage,
+          currentA: hold,
+          watts: hold * voltage,
+          hoursPerDay: 24,
+          dutyCycle: 1,
+          dailyWh: hold * voltage * 24,
+          critical: false,
+          category: 'other',
+          sourceId: bat.id,
+          sourceRef: bat.ref,
+          bankId: bat.params.bankId ?? bat.id,
+          protection: [],
+          vdLimitPct: rb.dcGeneralVdPct,
+          issues: [],
+        });
+      }
     }
   }
 

@@ -439,3 +439,39 @@ describe('Workboat Code Edition 3', () => {
     expect(wb3(p)).toEqual([]);
   });
 });
+
+describe('remote battery isolator', () => {
+  function rig(params: Record<string, unknown>) {
+    const p = newProject('t', {}, 'workboat');
+    const bat = makeComponent(p, 'battery', 0, 0, { voltage: 12, capacityAh: 100, chemistry: 'agm', bankId: 'house' });
+    const fuse = makeComponent(p, 'fuse', 0, 0, { rating: 30 });
+    const sw = makeComponent(p, 'remote-isolator', 0, 0, params);
+    const load = makeComponent(p, 'dc-load', 0, 0, { amps: 10, voltage: 12, hoursPerDay: 1, category: 'navigation' });
+    p.components.push(bat, fuse, sw, load);
+    const w = (a: typeof bat, ap: string, b: typeof bat, bp: string, len = 1) => p.cables.push(makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len }));
+    w(bat, 'pos', fuse, 'in', 0.1);
+    w(fuse, 'out', sw, 'in');
+    w(sw, 'out', load, 'pos', 2);
+    w(load, 'neg', bat, 'neg', 2);
+    return { p, sw, load };
+  }
+  it('passes current when closed and counts as the battery disconnect', () => {
+    const { p, load } = rig({});
+    const a = analyse(p);
+    expect(a.loads.find((l) => l.loadId === load.id)!.bankId).toBe('house');
+    expect(a.checks.some((c) => c.id === 'wb3-disconnect-house')).toBe(false);
+  });
+  it('isolates the load when open', () => {
+    const { p, load } = rig({ closed: false });
+    expect(analyse(p).loads.find((l) => l.loadId === load.id)!.bankId).toBeUndefined();
+  });
+  it('adds a contactor coil to the energy budget and warns without manual operation', () => {
+    const { p, sw } = rig({ latching: false, holdCurrentA: 0.5, manualOverride: false });
+    const a = analyse(p);
+    const bank = a.banks[0];
+    // 10 A for 1 h plus 0.5 A for 24 h
+    expect(bank.dailyAh).toBeCloseTo(22);
+    expect(bank.loads.some((l) => l.loadId === sw.id)).toBe(true);
+    expect(a.checks.some((c) => c.id === `remote-manual-${sw.id}`)).toBe(true);
+  });
+});

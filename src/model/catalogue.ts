@@ -188,6 +188,20 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
     ],
     description: 'Main battery isolator. Modelled closed for circuit calculations.',
   },
+  'remote-isolator': {
+    type: 'remote-isolator',
+    label: 'Remote battery isolator',
+    category: 'dc-distribution',
+    refPrefix: 'S',
+    width: 84,
+    height: 66,
+    defaults: { name: 'Remote isolator', ratedA: 300, closed: true, latching: true, holdCurrentA: 0, manualOverride: true, controlFrom: 'Helm' },
+    ports: () => [
+      { id: 'in', label: 'IN', kind: 'any', side: 'left', group: 'sw' },
+      { id: 'out', label: 'OUT', kind: 'any', side: 'right', group: 'sw' },
+    ],
+    description: 'Battery disconnect operated from a remote control switch: a motorised or latching switch, or a contactor. Counts as the battery disconnect switch. Modelled closed for circuit calculations unless set open.',
+  },
   'battery-selector': {
     type: 'battery-selector',
     label: 'Battery selector (1-2-BOTH-OFF)',
