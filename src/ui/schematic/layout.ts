@@ -1,5 +1,6 @@
 import { CATALOGUE, isStudFuse, portsOf } from '../../model/catalogue';
 import type { Component, PortDef, Project, Side } from '../../model/types';
+import type { Rect } from './routing';
 
 export interface NodeSize {
   width: number;
@@ -120,4 +121,9 @@ export function rotatedOrigin(component: Component, rotation: 0 | 90 | 180 | 270
   const cx = component.x + before.width / 2;
   const cy = component.y + before.height / 2;
   return { x: Math.round((cx - after.width / 2) / 10) * 10, y: Math.round((cy - after.height / 2) / 10) * 10 };
+}
+
+/** Body and terminal keep-out rectangle of a component, for cable routing. */
+export function routingObstacle(component: Component): { core: Rect; sides: Side[] } {
+  return { core: { x: component.x, y: component.y, ...nodeSize(component) }, sides: [...new Set(portPositions(component).map((p) => p.side))] };
 }

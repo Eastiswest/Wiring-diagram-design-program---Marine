@@ -16,6 +16,17 @@ export interface Rect {
   height: number;
 }
 export type RouteSide = 'left' | 'right' | 'top' | 'bottom';
+/**
+ * A component as the router sees it: its body, and a keep-out rectangle that
+ * also covers the strip outside each side that carries terminals, where the
+ * terminal squares, their labels and the cable stubs sit.
+ */
+export interface Obstacle {
+  core: Rect;
+  keepOut: Rect;
+}
+/** Depth of the terminal strip kept clear outside a side that has terminals. */
+export const TERMINAL_ZONE = 18;
 export interface RouteEnd {
   x: number;
   y: number;
@@ -30,6 +41,9 @@ export interface RouteOptions {
   /** Cost of a bend, in drawing units of extra length */
   bendPenalty?: number;
   cornerRadius?: number;
+  /** Size of the cable's label, so that it can be placed clear of components */
+  labelWidth?: number;
+  labelHeight?: number;
 }
 export interface Point {
   x: number;
@@ -194,6 +208,8 @@ function search(S: Point, sDir: number, T: Point, tDir: number, obstacles: Rect[
   return points.reverse();
 }
 
+const searchCache = new Map<string, Point[] | undefined>();
+
 function simplify(points: Point[]): Point[] {
   const out: Point[] = [];
   for (const p of points) {
@@ -237,34 +253,69 @@ export function pathFromPoints(points: Point[], radius = 6): string {
   return d;
 }
 
-function labelPoint(points: Point[]): Point {
-  let best = 0;
-  let at = points[0];
-  for (let i = 1; i < points.length; i++) {
-    const len = Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
-    if (len > best) {
-      best = len;
-      at = { x: (points[i].x + points[i - 1].x) / 2, y: (points[i].y + points[i - 1].y) / 2 };
+/**
+ * Where to put the label: on the longest run of the cable, at a point where
+ * the label does not cover a component. Falls back to the middle of the longest run.
+ */
+export function labelPoint(points: Point[], bodies: Rect[], width: number, height: number): Point {
+  const segments: { a: Point; b: Point; len: number }[] = [];
+  for (let i = 1; i < points.length; i++) segments.push({ a: points[i - 1], b: points[i], len: Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y) });
+  segments.sort((p, q) => q.len - p.len);
+  const at = (s: (typeof segments)[number], t: number) => ({ x: s.a.x + (s.b.x - s.a.x) * t, y: s.a.y + (s.b.y - s.a.y) * t });
+  if (width > 0) {
+    for (const s of segments) {
+      for (const t of [0.5, 0.35, 0.65, 0.2, 0.8]) {
+        const p = at(s, t);
+        const box = { x: p.x - width / 2 - 2, y: p.y - height / 2 - 2, width: width + 4, height: height + 4 };
+        if (!bodies.some((r) => intersects(r, box))) return p;
+      }
     }
   }
-  return at;
+  return segments.length ? at(segments[0], 0.5) : points[0];
 }
 
 /**
  * Route a cable between two terminals around the given component rectangles.
  * The rectangles may include the components the cable connects to.
  */
-export function routeCable(source: RouteEnd, target: RouteEnd, components: Rect[], options: RouteOptions = {}): Route {
+export function routeCable(source: RouteEnd, target: RouteEnd, components: (Rect | Obstacle)[], options: RouteOptions = {}): Route {
   const margin = options.margin ?? 12;
   const bendPenalty = options.bendPenalty ?? 40;
   const sDir = DIR[source.side];
   const tOut = DIR[target.side];
-  const sStub = Math.max(options.sourceStub ?? margin, margin);
-  const tStub = Math.max(options.targetStub ?? margin, margin);
+  const cores = components.map((c) => ('core' in c ? c.core : c));
+  // A stub must not reach into a component standing close in front of the terminal:
+  // stop it half way across the gap, so that two facing stubs do not overlap either.
+  const clamp = (end: RouteEnd, dir: number, stub: number) => {
+    let len = stub;
+    for (const r of cores) {
+      let gap = Infinity;
+      if (dir === 0 && end.y > r.y && end.y < r.y + r.height && r.x >= end.x) gap = r.x - end.x;
+      else if (dir === 2 && end.y > r.y && end.y < r.y + r.height && r.x + r.width <= end.x) gap = end.x - (r.x + r.width);
+      else if (dir === 1 && end.x > r.x && end.x < r.x + r.width && r.y >= end.y) gap = r.y - end.y;
+      else if (dir === 3 && end.x > r.x && end.x < r.x + r.width && r.y + r.height <= end.y) gap = end.y - (r.y + r.height);
+      if (gap > 0 && gap / 2 < len) len = Math.max(4, gap / 2);
+    }
+    return len;
+  };
+  const sStub = clamp(source, sDir, Math.max(options.sourceStub ?? margin, margin));
+  const tStub = clamp(target, tOut, Math.max(options.targetStub ?? margin, margin));
   const S = { x: round(source.x + DX[sDir] * sStub), y: round(source.y + DY[sDir] * sStub) };
   const T = { x: round(target.x + DX[tOut] * tStub), y: round(target.y + DY[tOut] * tStub) };
-  // A component that swallows a stub (overlapping or touching parts) cannot be routed around.
-  const all = components.map((r) => inflate(r, margin)).filter((r) => !strictlyInside(S, r) && !strictlyInside(T, r));
+  // Keep clear of each component's terminal strips. Where a stub ends inside another component's
+  // strip (parts placed close together) fall back to avoiding just its body, and where a stub is
+  // inside the body itself (overlapping parts) that component cannot be routed around at all.
+  const all: Rect[] = [];
+  for (const c of components) {
+    const o: Obstacle = 'core' in c ? c : { core: c, keepOut: c };
+    const wide = inflate(o.keepOut, margin);
+    const clearOf = (r: Rect) => !strictlyInside(S, r) && !strictlyInside(T, r);
+    if (clearOf(wide)) all.push(wide);
+    else {
+      const body = inflate(o.core, 2);
+      if (clearOf(body)) all.push(body);
+    }
+  }
 
   // Start with the components near the cable and widen until the set stops growing.
   const reach = 200;
@@ -282,19 +333,159 @@ export function routeCable(source: RouteEnd, target: RouteEnd, components: Rect[
   }
 
   const arrive = (tOut + 2) % 4;
-  const found = search(S, sDir, T, arrive, local, bendPenalty) ?? (local.length < all.length ? search(S, sDir, T, arrive, all, bendPenalty) : undefined);
+  // Dragging one component re-routes every cable; most are untouched by it, so remember the answers.
+  const cacheKey = `${S.x},${S.y},${sDir},${T.x},${T.y},${arrive},${bendPenalty}|${local.map((r) => `${r.x},${r.y},${r.width},${r.height}`).join(';')}`;
+  let found = searchCache.get(cacheKey);
+  if (found === undefined && !searchCache.has(cacheKey)) {
+    found = search(S, sDir, T, arrive, local, bendPenalty) ?? (local.length < all.length ? search(S, sDir, T, arrive, all, bendPenalty) : undefined);
+    if (searchCache.size > 4000) searchCache.clear();
+    searchCache.set(cacheKey, found);
+  }
   const middle = found ?? [S, { x: T.x, y: S.y }, T];
   const points = simplify([{ x: source.x, y: source.y }, ...middle, { x: target.x, y: target.y }]);
-  const label = labelPoint(points);
+  const label = labelPoint(points, cores, options.labelWidth ?? 0, options.labelHeight ?? 14);
   return { points, path: pathFromPoints(points, options.cornerRadius ?? 6), labelX: label.x, labelY: label.y, clear: Boolean(found) };
 }
 
 /** Clearance and stub lengths for a cable, varied a little per cable and per terminal so parallel runs separate. */
-export function routeOptionsFor(cableId: string, sourceTerminal: string, targetTerminal: string): RouteOptions {
-  const margin = 10 + (hashString(cableId) % 3) * 4;
+/** Distance between parallel cables that share a run. */
+export const TRACK_SPACING = 7;
+
+export function routeOptionsFor(_cableId: string, sourceTerminal: string, targetTerminal: string): RouteOptions {
+  const margin = 14;
+  // The stub must carry the cable out through its own component's terminal strip. Stubs differ
+  // by whole track spacings between terminals, so neighbouring cables start on separate tracks.
   return {
     margin,
-    sourceStub: margin + 4 + (hashString(sourceTerminal) % 3) * 4,
-    targetStub: margin + 4 + (hashString(targetTerminal) % 3) * 4,
+    sourceStub: margin + TERMINAL_ZONE + (hashString(sourceTerminal) % 3) * TRACK_SPACING,
+    targetStub: margin + TERMINAL_ZONE + (hashString(targetTerminal) % 3) * TRACK_SPACING,
   };
+}
+
+/** Grow a component's rectangle by the terminal strip on each side that has terminals. */
+export function keepOutRect(core: Rect, sides: Iterable<RouteSide>, zone = TERMINAL_ZONE): Rect {
+  const has = new Set(sides);
+  const l = has.has('left') ? zone : 0;
+  const r = has.has('right') ? zone : 0;
+  const t = has.has('top') ? zone : 0;
+  const b = has.has('bottom') ? zone : 0;
+  return { x: core.x - l, y: core.y - t, width: core.width + l + r, height: core.height + t + b };
+}
+
+export interface CableToRoute {
+  id: string;
+  source: RouteEnd;
+  target: RouteEnd;
+  /** Stable names of the two terminals, e.g. component id and port */
+  sourceTerminal: string;
+  targetTerminal: string;
+  labelWidth?: number;
+}
+
+interface Run {
+  cable: number;
+  /** Index of the run's first point in the cable's point list */
+  index: number;
+  horizontal: boolean;
+  /** Position across the run (y of a horizontal run, x of a vertical one) */
+  at: number;
+  lo: number;
+  hi: number;
+  /** Runs that end on a terminal cannot be moved sideways */
+  fixed: boolean;
+  /** Which side the cable comes from and goes to, to order tracks with few crossings */
+  order: number;
+}
+
+/**
+ * Spread cables that share a run onto parallel tracks. Runs lying on the same
+ * line and overlapping along it form a group; the group is laid out as evenly
+ * spaced tracks centred on the original line. A run that ends on a terminal
+ * stays where it is and the others take the tracks either side of it.
+ */
+export function separateOverlaps(routes: Point[][], bodies: Rect[], spacing = TRACK_SPACING): Point[][] {
+  const out = routes.map((r) => r.map((p) => ({ ...p })));
+  for (const horizontal of [true, false]) {
+    const runs: Run[] = [];
+    out.forEach((pts, cable) => {
+      for (let i = 0; i + 1 < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const isH = Math.abs(a.y - b.y) < 0.01;
+        if (isH !== horizontal || (isH && Math.abs(a.x - b.x) < 0.01)) continue;
+        const before = pts[i - 1];
+        const after = pts[i + 2];
+        const side = (p: Point | undefined) => (p ? (horizontal ? p.y : p.x) : horizontal ? a.y : a.x);
+        runs.push({
+          cable,
+          index: i,
+          horizontal,
+          at: horizontal ? a.y : a.x,
+          lo: horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y),
+          hi: horizontal ? Math.max(a.x, b.x) : Math.max(a.y, b.y),
+          fixed: i === 0 || i + 2 === pts.length,
+          order: (side(before) + side(after)) / 2,
+        });
+      }
+    });
+    // Group runs that lie on the same line and overlap along it.
+    const parent = runs.map((_, i) => i);
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    for (let i = 0; i < runs.length; i++) {
+      for (let j = i + 1; j < runs.length; j++) {
+        const a = runs[i];
+        const b = runs[j];
+        if (a.cable === b.cable || Math.abs(a.at - b.at) >= spacing / 2) continue;
+        if (Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo) < 2) continue;
+        parent[find(i)] = find(j);
+      }
+    }
+    const groups = new Map<number, Run[]>();
+    runs.forEach((r, i) => {
+      const g = find(i);
+      (groups.get(g) ?? groups.set(g, []).get(g)!).push(r);
+    });
+    for (const group of groups.values()) {
+      if (group.length < 2) continue;
+      const movable = group.filter((r) => !r.fixed).sort((a, b) => a.order - b.order || a.cable - b.cable);
+      if (!movable.length) continue;
+      const hasFixed = movable.length < group.length;
+      const centre = group.find((r) => r.fixed)?.at ?? group.reduce((s, r) => s + r.at, 0) / group.length;
+      movable.forEach((run, k) => {
+        // Slots are centred on the line; with a fixed run in the middle the slot at zero is left to it.
+        let slot = k - (movable.length - 1) / 2;
+        if (hasFixed) slot = k < movable.length / 2 ? k - Math.ceil(movable.length / 2) : k - Math.floor(movable.length / 2) + 1;
+        const moved = centre + slot * spacing;
+        const pts = out[run.cable];
+        const a = pts[run.index];
+        const b = pts[run.index + 1];
+        const box: Rect = horizontal ? { x: run.lo, y: moved - 1, width: run.hi - run.lo, height: 2 } : { x: moved - 1, y: run.lo, width: 2, height: run.hi - run.lo };
+        if (bodies.some((r) => intersects(r, box))) return; // would run through a component: leave it
+        if (horizontal) a.y = b.y = moved;
+        else a.x = b.x = moved;
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Route every cable of a drawing: each one round the components, then cables
+ * that ended up on the same run moved onto parallel tracks.
+ */
+export function routeAllCables(cables: CableToRoute[], components: Obstacle[]): Map<string, Route> {
+  const bodies = components.map((c) => c.core);
+  const first = cables.map((c) => routeCable(c.source, c.target, components, routeOptionsFor(c.id, c.sourceTerminal, c.targetTerminal)));
+  const separated = separateOverlaps(first.map((r) => r.points), bodies);
+  const result = new Map<string, Route>();
+  // Labels are placed one after another, each clear of the components and of the labels before it.
+  const taken = [...bodies];
+  cables.forEach((c, i) => {
+    const points = simplify(separated[i]);
+    const width = c.labelWidth ?? 0;
+    const label = labelPoint(points, taken, width, 14);
+    if (width > 0) taken.push({ x: label.x - width / 2, y: label.y - 7, width, height: 14 });
+    result.set(c.id, { points, path: pathFromPoints(points, 6), labelX: label.x, labelY: label.y, clear: first[i].clear });
+  });
+  return result;
 }

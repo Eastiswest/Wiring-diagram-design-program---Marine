@@ -19,8 +19,8 @@ import type { Analysis } from '../../calc/analysis';
 import { portDef } from '../../model/catalogue';
 import type { ComponentType } from '../../model/types';
 import { useProject } from '../../store/project';
-import { CableEdge, RoutingContext, type CableEdgeType, type RoutingObstacles } from './CableEdge';
-import { nodeSize } from './layout';
+import { CableEdge, RoutesContext, type CableEdgeType } from './CableEdge';
+import { routeProject } from './routeProject';
 import { ComponentNode, type ComponentNodeType } from './ComponentNode';
 import { Inspector } from './Inspector';
 import { DRAG_MIME, Palette } from './Palette';
@@ -43,13 +43,6 @@ function Canvas({ analysis, showLabels }: { analysis: Analysis; showLabels: bool
   const rf = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
 
-  // Component rectangles for cable routing. Taken from the saved positions, so while one
-  // component is dragged only its own cables re-route; the rest follow when it is dropped.
-  const routing = useMemo<RoutingObstacles>(() => {
-    const rects = project.components.map((c) => ({ id: c.id, rect: { x: c.x, y: c.y, ...nodeSize(c) } }));
-    return { rects, key: rects.map((r) => `${r.id}:${r.rect.x},${r.rect.y},${r.rect.width},${r.rect.height}`).join('|') };
-  }, [project.components]);
-
   const severityByComponent = useMemo(() => {
     const m = new Map<string, { errors: number; warnings: number }>();
     const w = new Map<string, { errors: number; warnings: number }>();
@@ -69,6 +62,17 @@ function Canvas({ analysis, showLabels }: { analysis: Analysis; showLabels: bool
     }
     return { components: m, cables: w };
   }, [analysis]);
+
+  // Every cable is routed in one pass, from where the components are right now (including one
+  // being dragged), so that cables sharing a run can be laid side by side.
+  const routes = useMemo(() => {
+    const live = new Map(nodes.map((n) => [n.id, n.position]));
+    const placed = project.components.map((c) => {
+      const p = live.get(c.id);
+      return p && (p.x !== c.x || p.y !== c.y) ? { ...c, x: p.x, y: p.y } : c;
+    });
+    return routeProject(placed, project.cables, new Map(analysis.cables.map((r) => [r.cableId, r])), showLabels);
+  }, [nodes, project.components, project.cables, analysis, showLabels]);
 
   useEffect(() => {
     const selectedC = new Set(selection.componentIds);
@@ -183,7 +187,7 @@ function Canvas({ analysis, showLabels }: { analysis: Analysis; showLabels: bool
     <>
       <Palette onAdd={addAtCentre} />
       <div className="canvas" ref={wrapper} onDrop={onDrop} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}>
-        <RoutingContext.Provider value={routing}>
+        <RoutesContext.Provider value={routes}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -217,7 +221,7 @@ function Canvas({ analysis, showLabels }: { analysis: Analysis; showLabels: bool
           <Controls />
           <MiniMap pannable zoomable nodeStrokeWidth={2} />
         </ReactFlow>
-        </RoutingContext.Provider>
+        </RoutesContext.Provider>
       </div>
     </>
   );
