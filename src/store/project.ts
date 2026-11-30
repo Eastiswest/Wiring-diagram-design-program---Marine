@@ -51,6 +51,7 @@ interface State {
   updateRulebook: (rb: Partial<RulebookSettings>) => void;
   updateVessel: (v: Partial<VesselInfo>) => void;
   renameProject: (name: string) => void;
+  setChecklist: (id: string, entry: { done?: boolean; note?: string }) => void;
   loadProject: (project: Project) => void;
   newFromDemo: () => void;
   undo: () => void;
@@ -258,6 +259,10 @@ export const useProject = create<State>((set, get) => ({
   updateVessel: (v) =>
     get().commit((d) => {
       d.vessel = { ...d.vessel, ...v };
+    }),
+  setChecklist: (id, entry) =>
+    get().commit((d) => {
+      d.checklist = { ...(d.checklist ?? {}), [id]: { ...(d.checklist?.[id] ?? {}), ...entry } };
     }),
   renameProject: (name) =>
     get().commit((d) => {

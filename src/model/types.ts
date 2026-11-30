@@ -194,9 +194,9 @@ export interface Cable {
   params: CableParams;
 }
 
-export type StandardId = 'ISO13297' | 'ISO10133' | 'BMEA' | 'MCA' | 'CLASS' | 'BS7671';
+export type StandardId = 'ISO13297' | 'ISO10133' | 'BMEA' | 'MCA' | 'WB3' | 'CLASS' | 'BS7671';
 
-export type VesselUse = 'leisure' | 'commercial' | 'classed';
+export type VesselUse = 'leisure' | 'commercial' | 'workboat' | 'classed';
 
 export interface RulebookSettings {
   standards: StandardId[];
@@ -245,6 +245,18 @@ export interface VesselInfo {
   propulsion?: 'outboard' | 'inboard' | 'sterndrive' | 'electric' | 'sail' | 'other';
   /** Appendices or annexes of the code the vessel is certified under, free text */
   codeAppendices?: string;
+  hullForm?: 'rib' | 'inflatable' | 'buoyant-collar' | 'open' | 'decked';
+  /** Operates outside the hours of daylight */
+  nightOperation?: boolean;
+  /** Certificate carries the "Area Category 3 Restricted" endorsement (Workboat Code Ed. 3, Appendix 1) */
+  cat3Restricted?: boolean;
+  /** Has enclosed accommodation or working spaces */
+  enclosedSpaces?: boolean;
+}
+
+export interface ChecklistEntry {
+  done?: boolean;
+  note?: string;
 }
 
 export interface Project {
@@ -257,4 +269,6 @@ export interface Project {
   rulebook: RulebookSettings;
   components: Component[];
   cables: Cable[];
+  /** Ticks and notes against code checklist items, keyed by item id */
+  checklist?: Record<string, ChecklistEntry>;
 }

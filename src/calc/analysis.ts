@@ -5,6 +5,7 @@
 import { isAcLoad, isDcLoad } from '../model/catalogue';
 import type { Cable, Component, InsulationTemp, NetKind, Project, RulebookSettings, StandardId } from '../model/types';
 import { AMPACITY, CONDUCTOR_COLOURS, CSA_SIZES, ambientFactor, baseAmpacity, bundlingFactor } from '../data/cableTables';
+import { workboatCode3Checks } from './workboat3';
 import {
   buildNetwork,
   portKey,
@@ -134,6 +135,8 @@ export interface CheckResult {
   componentIds: string[];
   cableIds: string[];
   standard?: StandardId | 'general';
+  /** Clause of the standard the finding comes from, where it has one */
+  clause?: string;
 }
 
 export interface Analysis {
@@ -1217,6 +1220,9 @@ export function analyse(project: Project): Analysis {
       });
     }
   }
+
+  // ---- Workboat Code Edition 3 -----------------------------------------------------
+  if (rb.standards.includes('WB3')) checks.push(...workboatCode3Checks(project, net, loads, [...bankMap.values()]));
 
   const order: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
   checks.sort((a, b) => order[a.severity] - order[b.severity]);

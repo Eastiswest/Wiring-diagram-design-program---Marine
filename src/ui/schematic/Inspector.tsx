@@ -21,7 +21,7 @@ function ChecksFor({ checks }: { checks: CheckResult[] }) {
     <ul className="check-list compact">
       {checks.map((c) => (
         <li key={c.id} className={`check ${c.severity}`}>
-          <span className="sev">{c.severity}</span> {c.message}
+          <span className="sev">{c.severity}</span> {c.clause ? `[${c.standard} ${c.clause}] ` : ''}{c.message}
         </li>
       ))}
     </ul>

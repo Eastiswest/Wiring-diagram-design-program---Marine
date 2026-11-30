@@ -181,3 +181,11 @@ ul.plain { padding-left: 18px; }
 }
 
 .row-inline { display: flex; gap: 10px; align-items: center; }
+
+.checklist-group h4 { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+table.checklist td { vertical-align: top; }
+table.checklist td.tick { width: 28px; }
+table.checklist td.clause { width: 110px; font-weight: 600; white-space: nowrap; }
+table.checklist td.note { width: 260px; }
+table.checklist .condition { font-size: 11px; color: var(--muted); margin-top: 2px; }
+table.checklist tbody tr:hover td { background: none; }

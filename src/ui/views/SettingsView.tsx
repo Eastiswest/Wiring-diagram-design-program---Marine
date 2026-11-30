@@ -39,6 +39,17 @@ export function SettingsView() {
               {[0, 1, 2, 3, 4, 5, 6].map((c) => <option key={c} value={c}>Category {c}</option>)}
             </select>
           </label>
+          <label className="field">
+            <span className="field-label">Hull form</span>
+            <select value={v.hullForm ?? ''} onChange={(e) => updateVessel({ hullForm: (e.target.value || undefined) as typeof v.hullForm })}>
+              <option value="">Not set</option>
+              <option value="rib">Rigid inflatable boat (RIB)</option>
+              <option value="inflatable">Inflatable boat</option>
+              <option value="buoyant-collar">Boat with a buoyant collar</option>
+              <option value="open">Open boat</option>
+              <option value="decked">Decked vessel</option>
+            </select>
+          </label>
           <label className="field"><span className="field-label">Code appendices applied</span><input placeholder="e.g. Appendix 3" value={v.codeAppendices ?? ''} onChange={(e) => updateVessel({ codeAppendices: e.target.value })} /></label>
           <label className="field">
             <span className="field-label">Propulsion</span>
@@ -48,6 +59,10 @@ export function SettingsView() {
             </select>
           </label>
           <label className="field"><span className="field-label">Number of engines</span><input type="number" min={0} step={1} value={v.engineCount ?? ''} onChange={(e) => updateVessel({ engineCount: e.target.value ? Number(e.target.value) : undefined })} /></label>
+          <label className="field field-check"><span className="field-label">Operates outside daylight</span><input type="checkbox" checked={Boolean(v.nightOperation)} onChange={(e) => updateVessel({ nightOperation: e.target.checked })} /></label>
+          <label className="field field-check"><span className="field-label">"Area Category 3 Restricted" endorsement (Workboat Code Ed. 3, Appendix 1)</span><input type="checkbox" checked={Boolean(v.cat3Restricted)} onChange={(e) => updateVessel({ cat3Restricted: e.target.checked })} /></label>
+          <label className="field field-check"><span className="field-label">Has enclosed accommodation or working spaces</span><input type="checkbox" checked={Boolean(v.enclosedSpaces)} onChange={(e) => updateVessel({ enclosedSpaces: e.target.checked })} /></label>
+          <span />
           <label className="field"><span className="field-label">Builder</span><input value={v.builder ?? ''} onChange={(e) => updateVessel({ builder: e.target.value })} /></label>
           <label className="field"><span className="field-label">Hull number</span><input value={v.hullNumber ?? ''} onChange={(e) => updateVessel({ hullNumber: e.target.value })} /></label>
           <label className="field"><span className="field-label">Designer</span><input value={v.designer ?? ''} onChange={(e) => updateVessel({ designer: e.target.value })} /></label>

@@ -334,3 +334,108 @@ describe('DC-DC isolation', () => {
     expect(a.checks.some((c) => c.id.startsWith('dcdc-common-neg'))).toBe(true);
   });
 });
+
+describe('Workboat Code Edition 3', () => {
+  /** Twin outboards, each with its own start battery, plus a house bank. */
+  function rib(opts: { link?: boolean; linkClosed?: boolean; houseSwitch?: boolean } = {}) {
+    const p = newProject('rib', {}, 'workboat');
+    p.vessel = { ...p.vessel, hullForm: 'rib', loaM: 10, areaCategory: 4, engineCount: 2, propulsion: 'outboard' };
+    const add = (...a: Parameters<typeof makeComponent> extends [unknown, ...infer R] ? R : never) => {
+      const c = makeComponent(p, ...a);
+      p.components.push(c);
+      return c;
+    };
+    const w = (a: ReturnType<typeof add>, ap: string, b: ReturnType<typeof add>, bp: string, len = 1) => p.cables.push(makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len }));
+    const neg = add('busbar', 0, 0, { netKind: 'dc-', portCount: 12 });
+    const side = (name: string, n: number) => {
+      const bat = add('battery', 0, 0, { name: `${name} start`, voltage: 12, capacityAh: 95, chemistry: 'agm', bankId: name });
+      const sw = add('battery-switch', 0, 0, { name: `${name} isolator` });
+      const m = add('starter', 0, 0, { name: `${name} outboard`, amps: 300 });
+      const alt = add('alternator', 0, 0, { name: `${name} charging coil`, ratedA: 40 });
+      const altFuse = add('fuse', 0, 0, { rating: 60 });
+      w(bat, 'pos', sw, 'in', 0.5);
+      w(sw, 'out', m, 'pos', 2);
+      w(m, 'neg', neg, `p${n}`, 2);
+      w(bat, 'neg', neg, `p${n + 1}`, 1);
+      w(alt, 'pos', altFuse, 'in', 0.3);
+      w(altFuse, 'out', sw, 'out', 0.3);
+      w(alt, 'neg', neg, `p${n + 2}`, 2);
+      return { bat, sw, m };
+    };
+    const port = side('port', 1);
+    const stbd = side('stbd', 4);
+    if (opts.link !== false) {
+      const link = add('battery-switch', 0, 0, { name: 'Emergency parallel', closed: opts.linkClosed ?? false });
+      w(port.sw, 'out', link, 'in', 1);
+      w(link, 'out', stbd.sw, 'out', 1);
+    }
+    const house = add('battery', 0, 0, { name: 'House', voltage: 12, capacityAh: 120, chemistry: 'agm', bankId: 'house' });
+    const hFuse = add('fuse', 0, 0, { rating: 40 });
+    const hSw = add('battery-switch', 0, 0, { name: 'House isolator' });
+    const dcdc = add('dcdc', 0, 0, { ratedA: 20, isolated: false });
+    const dFuse = add('fuse', 0, 0, { rating: 30 });
+    const panel = add('dc-panel', 0, 0, { circuits: [{ id: 'c1', name: 'Nav', rating: 5 }, { id: 'c2', name: 'VHF', rating: 10 }, { id: 'c3', name: 'Bilge', rating: 10 }] });
+    w(house, 'pos', hFuse, 'in', 0.15);
+    if (opts.houseSwitch === false) w(hFuse, 'out', panel, 'feed', 2);
+    else {
+      w(hFuse, 'out', hSw, 'in', 0.5);
+      w(hSw, 'out', panel, 'feed', 2);
+    }
+    w(house, 'neg', neg, 'p7', 1);
+    w(port.sw, 'out', dcdc, 'inpos', 1);
+    w(dcdc, 'inneg', neg, 'p8', 1);
+    w(dcdc, 'pos', dFuse, 'in', 0.3);
+    w(dFuse, 'out', hFuse, 'out', 1);
+    const load = (name: string, circuit: string, category: 'navigation' | 'communications' | 'bilge', n: number) => {
+      const l = add('dc-load', 0, 0, { name, watts: 24, hoursPerDay: 4, category, critical: true });
+      w(panel, `out_${circuit}`, l, 'pos', 4);
+      w(l, 'neg', neg, `p${n}`, 4);
+      return l;
+    };
+    load('Nav lights', 'c1', 'navigation', 9);
+    load('VHF DSC', 'c2', 'communications', 10);
+    load('Bilge pump', 'c3', 'bilge', 11);
+    return p;
+  }
+  const wb3 = (p: ReturnType<typeof rib>) => analyse(p).checks.filter((c) => c.standard === 'WB3');
+
+  it('accepts twin outboards on their own batteries with an open emergency link', () => {
+    const found = wb3(rib());
+    expect(found.filter((c) => c.severity !== 'info').map((c) => `${c.clause}: ${c.message}`)).toEqual([]);
+  });
+
+  it('requires a back-up battery reachable through a change-over or link (8.8.2)', () => {
+    const found = wb3(rib({ link: false }));
+    expect(found.filter((c) => c.id.startsWith('wb3-start-backup')).length).toBe(2);
+    expect(found.find((c) => c.id.startsWith('wb3-start-backup'))!.clause).toBe('8.8.2');
+  });
+
+  it('warns when the starting batteries are paralleled as drawn (8.8.2, 8.8.1)', () => {
+    const found = wb3(rib({ linkClosed: true }));
+    expect(found.some((c) => c.id.startsWith('wb3-start-parallel'))).toBe(true);
+    expect(found.some((c) => c.id.startsWith('wb3-start-shared'))).toBe(true);
+  });
+
+  it('requires a battery disconnect switch on each bank (9.3.1.6)', () => {
+    const found = wb3(rib({ houseSwitch: false }));
+    expect(found.some((c) => c.id === 'wb3-disconnect-house' && c.severity === 'error')).toBe(true);
+  });
+
+  it('flags night operation against a daylight area category', () => {
+    const p = rib();
+    p.vessel.nightOperation = true;
+    const found = wb3(p);
+    expect(found.some((c) => c.id === 'wb3-night-category')).toBe(true);
+    p.vessel.areaCategory = 3;
+    p.vessel.cat3Restricted = true;
+    const again = wb3(p);
+    expect(again.some((c) => c.id === 'wb3-night-category')).toBe(false);
+    expect(again.some((c) => c.id === 'wb3-appendix1')).toBe(true);
+  });
+
+  it('is silent when the standard is not selected', () => {
+    const p = rib({ link: false });
+    p.rulebook.standards = ['ISO13297', 'BMEA'];
+    expect(wb3(p)).toEqual([]);
+  });
+});

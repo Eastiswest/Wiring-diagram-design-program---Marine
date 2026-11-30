@@ -15,6 +15,17 @@ Everything runs in the browser. Projects are saved as JSON files and autosaved t
 - **Export** of the schematic as a true vector SVG with a title block, or as PNG.
 - **Rulebook per project.** Choose the vessel use (leisure, MCA coded commercial, classed) and the standards to check against (ISO 10133, ISO 13297, BMEA Code of Practice, MCA codes, BS 7671 for the AC side, class rules). Voltage drop limits, protection margins, depth of discharge and other limits are editable in Settings.
 
+## Workboat Code Edition 3
+
+Choose "Workboat Code Edition 3" as the vessel use, or tick it under Standards, and set the vessel details in Settings (hull form, length, area category, propulsion, number of engines, operation outside daylight). The tool then:
+
+- checks what the Code states and a schematic can show, each finding tagged with its clause: a back-up starting battery reachable through a change-over switch or emergency link and not paralleled in normal running (8.8.2), independent start batteries per engine (8.8.1), a disconnect switch on every bank (9.3.1.6), lighting split over final circuits (9.2.2), bilge pump sources (11.2.1.1), navigation lights (18.1), radio supply and recharge (17.1.2, 17.3.6), three-hour endurance of radio and navigation supplies (9.7.2.1, 9.7.3.1), and operation outside daylight against the area category (3.10.1, Appendix 1);
+- shows a checklist of the requirements a schematic cannot show (battery stowage and ventilation, cable routing, kill cord, bilge alarms, lamps, radio survey and so on), filtered to what applies to the vessel, with a tick and a note per item saved in the project.
+
+Section 9 of the Code is goal-based and sets no cable sizing, voltage drop or circuit protection rules of its own. Those come from the standards MIN 698 lists against clause 9.1.1 (BS EN ISO 13297, the BMEEA Code of Practice, BS EN 60092-507), which the rest of the tool applies. Radio carriage (Table 17.2.1) and the night-operation matrix (Appendix 1, Figure A1.1) must be read from the Code itself.
+
+Verbatim extracts of every clause used are in `docs/reference/workboat-code-ed3/`, taken from the PDF published 22 January 2025 and MIN 698 Amendment 2. Check GOV.UK for later amendments before relying on them.
+
 ## Running it
 
 ```bash
@@ -37,7 +48,8 @@ The included GitHub Actions workflow builds and deploys to GitHub Pages on every
 ```
 src/model       data model, component catalogue, rulebooks, demo project
 src/data        cable rating tables
-src/calc        network graph and analysis engine (with tests)
+src/calc        network graph, analysis engine and Workboat Code rule set (with tests)
+docs/reference  source extracts of the codes the rule sets are built from
 src/store       project state, undo/redo, autosave
 src/ui          schematic editor, inspector and the analysis views
 src/export      SVG and PNG export
