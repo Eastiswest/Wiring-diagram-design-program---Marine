@@ -102,6 +102,7 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
   ],
   fuse: protection,
   'terminal-fuse': protection,
+  'terminal-fuse-block': [{ key: 'interruptA', label: 'Interrupt rating', type: 'number', unit: 'A', hint: 'MRBF: 10 kA at 14 V, 5 kA at 32 V, 2 kA at 58 V.' }],
   breaker: protection,
   busbar: [{ key: 'netKind', label: 'Network', type: 'select', options: netKindOptions }, { key: 'portCount', label: 'Studs', type: 'number' }, ratedA],
   'dc-panel': [voltage],

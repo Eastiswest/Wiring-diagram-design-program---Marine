@@ -1,4 +1,4 @@
-import { CATALOGUE, portsOf } from '../../model/catalogue';
+import { CATALOGUE, isStudFuse, portsOf } from '../../model/catalogue';
 import type { Component, PortDef, Project, Side } from '../../model/types';
 
 export interface NodeSize {
@@ -85,7 +85,7 @@ export function attachedTerminalFuses(project: Project, batteryId: string): Comp
     if (w.params.lengthM > 0) continue;
     const ends = [w.from, w.to];
     const bat = ends.find((e) => e.component === batteryId && e.port === 'pos');
-    const fuse = ends.find((e) => e.port === 'in' && project.components.find((c) => c.id === e.component)?.type === 'terminal-fuse');
+    const fuse = ends.find((e) => e.port === 'in' && isStudFuse(project.components.find((c) => c.id === e.component)?.type));
     if (bat && fuse) ids.add(fuse.component);
   }
   return project.components.filter((c) => ids.has(c.id));

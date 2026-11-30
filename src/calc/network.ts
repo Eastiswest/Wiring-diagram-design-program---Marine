@@ -61,6 +61,9 @@ function internalLinks(component: Component, ports: PortDef[]): [string, string]
   if (component.type === 'dc-panel') {
     for (const p of ports) if (p.id.startsWith('out_')) links.push(['feed', p.id]);
   }
+  if (component.type === 'terminal-fuse-block') {
+    for (const p of ports) if (p.id.startsWith('out_')) links.push(['in', p.id]);
+  }
   if (component.type === 'ac-panel') {
     for (const p of ports) if (p.id.startsWith('out_')) links.push(['feedL', p.id]);
   }
@@ -232,7 +235,7 @@ export function protectionOnPath(net: Network, hops: Hop[]): ProtectionOnPath[] 
           protectionType: comp.params.protectionType,
         });
       }
-    } else if (t === 'dc-panel' || t === 'ac-panel') {
+    } else if (t === 'dc-panel' || t === 'ac-panel' || t === 'terminal-fuse-block') {
       const outPort = [a.port, b.port].find((p) => p.startsWith('out_'));
       if (outPort) {
         const circuitId = outPort.slice(4);
@@ -243,7 +246,8 @@ export function protectionOnPath(net: Network, hops: Hop[]): ProtectionOnPath[] 
             ref: `${comp.ref}/${circuit.name}`,
             name: circuit.name,
             rating: circuit.rating,
-            protectionType: 'MCB',
+            protectionType: t === 'terminal-fuse-block' ? 'MRBF' : 'MCB',
+            interruptA: t === 'terminal-fuse-block' ? comp.params.interruptA : undefined,
             circuitId,
           });
         }

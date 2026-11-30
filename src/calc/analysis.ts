@@ -2,7 +2,7 @@
  * Full design analysis: load circuits, cable currents, automatic sizing,
  * voltage drop, battery bank budget and rule checks.
  */
-import { isAcLoad, isDcLoad } from '../model/catalogue';
+import { isAcLoad, isDcLoad, isStudFuse } from '../model/catalogue';
 import type { Cable, Component, InsulationTemp, NetKind, Project, RulebookSettings, StandardId } from '../model/types';
 import { AMPACITY, CONDUCTOR_COLOURS, CSA_SIZES, ambientFactor, baseAmpacity, bundlingFactor } from '../data/cableTables';
 import { workboatCode3Checks } from './workboat3';
@@ -614,7 +614,7 @@ export function analyse(project: Project): Analysis {
     const expected = CONDUCTOR_COLOURS[kind] ?? CONDUCTOR_COLOURS.any;
     const colour = (cable.params.colour ?? '').trim().toLowerCase();
     const colourOk = !colour || expected.accepted.length === 0 || expected.accepted.includes(colour);
-    const onStud = [cable.from, cable.to].some((end) => byId.get(end.component)?.type === 'terminal-fuse' && end.port === 'in') && cable.params.lengthM <= 0;
+    const onStud = [cable.from, cable.to].some((end) => isStudFuse(byId.get(end.component)?.type) && end.port === 'in') && cable.params.lengthM <= 0;
     const isPower = !['n2k', 'any'].includes(kind) && !onStud;
     const r: CableResult = {
       cableId: cable.id,
@@ -819,7 +819,7 @@ export function analyse(project: Project): Analysis {
       const farComp = byId.get(splitKey(farKey).component);
       // Interconnects between batteries of the same bank are part of the bank, not a feeder.
       if (farComp && farComp.type === 'battery' && bankOf(farComp) === bankOf(bat)) continue;
-      const isProt = (comp: Component) => ['fuse', 'terminal-fuse', 'breaker'].includes(comp.type);
+      const isProt = (comp: Component) => ['fuse', 'terminal-fuse', 'terminal-fuse-block', 'breaker'].includes(comp.type);
       let hops: Hop[] = [{ from: posKey, to: farKey, cableId: w.id }];
       let device: Component | undefined = farComp && isProt(farComp) ? farComp : undefined;
       if (!device) {

@@ -247,6 +247,29 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
     ],
     description: 'Marine Rated Battery Fuse bolted directly onto the battery positive stud. 30 to 300 A, 10 kA interrupt at 14 V (2 kA at 32 V). The STUD side connects to the battery with no cable length.',
   },
+  'terminal-fuse-block': {
+    type: 'terminal-fuse-block',
+    label: 'MRBF terminal fuse block (3-way)',
+    category: 'dc-distribution',
+    refPrefix: 'F',
+    width: 110,
+    height: 70,
+    defaults: {
+      name: 'MRBF fuse block',
+      protectionType: 'MRBF',
+      interruptA: 10000,
+      circuits: [
+        { id: 'c1', name: 'Circuit 1', rating: 100 },
+        { id: 'c2', name: 'Circuit 2', rating: 100 },
+        { id: 'c3', name: 'Circuit 3', rating: 100 },
+      ],
+    },
+    ports: (p) => [
+      { id: 'in', label: '', kind: 'dc+', side: 'bottom' },
+      ...(p.circuits ?? []).map<PortDef>((c) => ({ id: `out_${c.id}`, label: `${c.rating} A`, kind: 'dc+', side: 'top' })),
+    ],
+    description: 'Blue Sea style multi-way MRBF terminal fuse block: one stud on the battery positive feeding several outputs, each through its own MRBF fuse (30 to 300 A, 10 kA interrupt at 14 V). Three ways by default; add or remove ways and set each rating.',
+  },
   breaker: {
     type: 'breaker',
     label: 'DC breaker',
@@ -658,9 +681,14 @@ export function isAcLoad(type: ComponentType): boolean {
 }
 
 export function isProtection(type: ComponentType): boolean {
-  return type === 'fuse' || type === 'terminal-fuse' || type === 'breaker' || type === 'rcd' || type === 'ac-breaker-2p';
+  return type === 'fuse' || type === 'terminal-fuse' || type === 'terminal-fuse-block' || type === 'breaker' || type === 'rcd' || type === 'ac-breaker-2p';
 }
 
 export function isDcSource(type: ComponentType): boolean {
   return ['battery', 'alternator', 'mppt', 'dcdc', 'charger', 'inverter-charger'].includes(type);
+}
+
+/** Fuses that bolt straight onto a battery stud through their 'in' port. */
+export function isStudFuse(type: ComponentType | undefined): boolean {
+  return type === 'terminal-fuse' || type === 'terminal-fuse-block';
 }

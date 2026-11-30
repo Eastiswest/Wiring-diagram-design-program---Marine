@@ -55,6 +55,7 @@ export type ComponentType =
   | 'battery-selector'
   | 'fuse'
   | 'terminal-fuse'
+  | 'terminal-fuse-block'
   | 'breaker'
   | 'busbar'
   | 'dc-panel'

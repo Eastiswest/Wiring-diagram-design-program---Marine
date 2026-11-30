@@ -191,3 +191,5 @@ table.checklist .condition { font-size: 11px; color: var(--muted); margin-top: 2
 table.checklist tbody tr:hover td { background: none; }
 
 .brand-build { font-size: 10px; color: var(--muted); opacity: 0.8; }
+
+.row-inline { flex-wrap: wrap; margin-bottom: 4px; }

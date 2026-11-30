@@ -71,7 +71,7 @@ function CircuitsEditor({ circuits, onChange }: { circuits: PanelCircuit[]; onCh
   };
   return (
     <div className="circuits">
-      <div className="field-label">Circuits (breaker per output)</div>
+      <div className="field-label">Circuits (one protective device per output, name and rating)</div>
       {circuits.map((c, i) => (
         <div key={c.id} className="circuit-row">
           <input value={c.name} onChange={(e) => update(i, { name: e.target.value })} />
@@ -130,14 +130,17 @@ function ComponentInspector({ component, analysis }: { component: Component; ana
           <Field key={spec.key} spec={spec} value={p[spec.key]} onChange={(v) => set({ [spec.key]: v })} />
         ),
       )}
-      {(component.type === 'dc-panel' || component.type === 'ac-panel') && <CircuitsEditor circuits={p.circuits ?? []} onChange={setCircuits} />}
+      {(component.type === 'dc-panel' || component.type === 'ac-panel' || component.type === 'terminal-fuse-block') && <CircuitsEditor circuits={p.circuits ?? []} onChange={setCircuits} />}
       {component.type === 'battery' ? (
         <div className="field">
           <span className="field-label">Parallel batteries</span>
           <div className="row-inline">
             <span>{bank ? `${bank.batteryIds.length} in bank ${bank.bankId}` : '1'}</span>
             <button className="small" onClick={() => addParallelBattery(component.id)}>Add battery in parallel</button>
+          </div>
+          <div className="row-inline">
             <button className="small" onClick={() => addTerminalFuse(component.id)}>Add MRBF terminal fuse</button>
+            <button className="small" onClick={() => addTerminalFuse(component.id, 'terminal-fuse-block')}>Add 3-way MRBF block</button>
           </div>
           <small>Adds another battery of this spec beside the bank and wires + to + and - to -. Each battery is its own component and can be moved.</small>
           {(p.parallelCount ?? 1) > 1 ? <small>This battery also carries a legacy multiplier of {p.parallelCount}; its capacity is counted {p.parallelCount} times. Set it to 1 after adding real batteries.</small> : null}

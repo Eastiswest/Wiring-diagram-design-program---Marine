@@ -124,7 +124,7 @@ export function Symbol({ component, width, height }: Props): ReactElement {
         <g>
           <Box width={width} height={height} />
           {ref}
-          <Text x={cx} y={12} size={7}>REMOTE</Text>
+          <Text x={cx - 6} y={12} size={6}>REMOTE</Text>
           <Text x={width - 4} y={12} size={9} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
           <line x1={8} y1={y} x2={cx - 10} y2={y} stroke={stroke} strokeWidth={2} />
           <line x1={cx - 10} y1={y} x2={cx + 10} y2={open ? y - 11 : y - 3} stroke={stroke} strokeWidth={2} />
@@ -182,6 +182,29 @@ export function Symbol({ component, width, height }: Props): ReactElement {
           <Text x={cx - 12} y={cy + 2} size={7} anchor="end">MRBF</Text>
         </g>
       );
+    case 'terminal-fuse-block': {
+      const circuits = p.circuits ?? [];
+      const barY = height - 20;
+      const xs = circuits.map((_, i) => (width * (i + 1)) / (circuits.length + 1));
+      const left = Math.min(cx, ...xs);
+      const right = Math.max(cx, ...xs);
+      return (
+        <g>
+          <line x1={left - 8} y1={barY} x2={right + 8} y2={barY} stroke={stroke} strokeWidth={4} strokeLinecap="round" />
+          {xs.map((x, i) => (
+            <g key={circuits[i].id}>
+              <line x1={x} y1={2} x2={x} y2={barY} stroke={stroke} strokeWidth={1.5} />
+              <rect x={x - 6} y={12} width={12} height={barY - 20} rx={2} fill={fill} stroke={stroke} strokeWidth={1.5} />
+              <line x1={x} y1={14} x2={x} y2={barY - 10} stroke={stroke} strokeWidth={1.2} />
+            </g>
+          ))}
+          <line x1={cx} y1={barY} x2={cx} y2={height - 12} stroke={stroke} strokeWidth={2} />
+          <circle cx={cx} cy={height - 7} r={6} fill={fill} stroke={stroke} strokeWidth={2} />
+          <Text x={right + 14} y={barY + 3} size={8} weight={600} anchor="start">{component.ref}</Text>
+          <Text x={right + 14} y={barY + 13} size={7} anchor="start">MRBF</Text>
+        </g>
+      );
+    }
     case 'breaker':
       return (
         <g>

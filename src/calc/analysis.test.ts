@@ -529,3 +529,36 @@ describe('remote isolator control circuit', () => {
     expect(analyse(p).checks.some((c) => c.id === `remote-control-${sw.id}`)).toBe(true);
   });
 });
+
+describe('multi-way MRBF terminal fuse block', () => {
+  it('protects each output with its own fuse straight off the battery stud', () => {
+    const p = newProject('t', {}, 'leisure');
+    const bat = makeComponent(p, 'battery', 0, 0, { voltage: 12, capacityAh: 200, chemistry: 'lifepo4', bankId: 'house', shortCircuitA: 6000 });
+    const block = makeComponent(p, 'terminal-fuse-block', 0, 0, {
+      circuits: [
+        { id: 'c1', name: 'Windlass', rating: 150 },
+        { id: 'c2', name: 'Panel', rating: 60 },
+        { id: 'c3', name: 'Spare', rating: 30 },
+      ],
+    });
+    const windlass = makeComponent(p, 'dc-load', 0, 0, { name: 'Windlass', amps: 90, voltage: 12, hoursPerDay: 0.1 });
+    const panelLoad = makeComponent(p, 'dc-load', 0, 0, { name: 'Lights', amps: 5, voltage: 12, hoursPerDay: 4 });
+    p.components.push(bat, block, windlass, panelLoad);
+    const w = (a: typeof bat, ap: string, b: typeof bat, bp: string, len: number) => {
+      const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
+      p.cables.push(c);
+      return c;
+    };
+    const stud = w(bat, 'pos', block, 'in', 0);
+    const big = w(block, 'out_c1', windlass, 'pos', 3);
+    const small = w(block, 'out_c2', panelLoad, 'pos', 3);
+    w(windlass, 'neg', bat, 'neg', 3);
+    w(panelLoad, 'neg', bat, 'neg', 3);
+    const a = analyse(p);
+    expect(a.checks.filter((c) => c.severity !== 'info').map((c) => c.message)).toEqual([]);
+    expect(a.cables.find((c) => c.cableId === stud.id)!.stud).toBe(true);
+    expect(a.cables.find((c) => c.cableId === big.id)!.protectedBy!.rating).toBe(150);
+    expect(a.cables.find((c) => c.cableId === small.id)!.protectedBy!.rating).toBe(60);
+    expect(a.loads.find((l) => l.loadId === windlass.id)!.protection[0].protectionType).toBe('MRBF');
+  });
+});
