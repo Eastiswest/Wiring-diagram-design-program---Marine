@@ -257,7 +257,10 @@ export function analyse(project: Project): Analysis {
   }
 
   // ---- DC loads (incl. inverters and converters as loads) -----------------
-  const dcLoadComponents = comps.filter((c) => isDcLoad(c.type) || c.type === 'inverter' || c.type === 'inverter-charger' || c.type === 'dcdc');
+  const isWired = (id: string, port: string) => project.cables.some((w) => (w.from.component === id && w.from.port === port) || (w.to.component === id && w.to.port === port));
+  /** A remote isolator's control circuit is a load once its control or ground terminal is wired. */
+  const controlWired = (c: Component) => c.type === 'remote-isolator' && (isWired(c.id, 'ctrl') || isWired(c.id, 'gnd'));
+  const dcLoadComponents = comps.filter((c) => isDcLoad(c.type) || c.type === 'inverter' || c.type === 'inverter-charger' || c.type === 'dcdc' || controlWired(c));
 
   // A battery is always the preferred supply. Only when no battery is reachable
   // does a DC-DC converter output count as the source (a separate voltage system).
@@ -296,13 +299,19 @@ export function analyse(project: Project): Analysis {
       watts = currentA * vin;
       hours = 0;
       name = `${p.name} (input)`;
+    } else if (c.type === 'remote-isolator') {
+      currentA = p.holdCurrentA ?? 0;
+      watts = currentA * voltage;
+      // Only a contactor held closed by its coil draws continuously.
+      hours = p.latching === false && p.closed !== false ? 24 : 0;
+      name = `${p.name} (control)`;
     } else {
       const lc = loadCurrent(c);
       currentA = lc.currentA;
       watts = lc.watts;
     }
-    const posPort = c.type === 'dcdc' ? 'inpos' : 'pos';
-    const negPort = c.type === 'dcdc' ? 'inneg' : 'neg';
+    const posPort = c.type === 'dcdc' ? 'inpos' : c.type === 'remote-isolator' ? 'ctrl' : 'pos';
+    const negPort = c.type === 'dcdc' ? 'inneg' : c.type === 'remote-isolator' ? 'gnd' : 'neg';
     const { supply, ret } = traceDc(c, posPort, negPort);
     const supplyVoltage = c.type === 'dcdc' ? (p.inputVoltage ?? voltage) : voltage;
     const intermittent = c.type === 'starter';
@@ -979,8 +988,31 @@ export function analyse(project: Project): Analysis {
         standard: 'general',
       });
     }
-    if (hold > 0 && p.closed !== false) {
-      const isBat = (_k: string, comp: Component, port: { id: string }) => comp.type === 'battery' && port.id === 'pos';
+    const isBatPos = (_k: string, comp: Component, port: { id: string }) => comp.type === 'battery' && port.id === 'pos';
+    const ctrl = isWired(sw.id, 'ctrl');
+    const gnd = isWired(sw.id, 'gnd');
+    if (!ctrl || !gnd) {
+      checks.push({
+        id: `remote-control-${sw.id}`,
+        severity: 'warning',
+        message: `${sw.ref} ${p.name}: ${!ctrl && !gnd ? 'the control wire and the ground are' : !ctrl ? 'the control wire is' : 'the ground is'} not connected. Wire CTRL from a fused supply through the control switch, and GND to battery negative.`,
+        componentIds: [sw.id],
+        cableIds: [],
+        standard: 'general',
+      });
+    }
+    if (ctrl && trace(net, portKey(sw.id, 'ctrl'), isBatPos) && !trace(net, portKey(sw.id, 'ctrl'), isBatPos, { avoidComponents: new Set([sw.id]) })) {
+      checks.push({
+        id: `remote-control-source-${sw.id}`,
+        severity: 'warning',
+        message: `${sw.ref} ${p.name}: the control supply is taken from the switched side of the isolator. Once it opens it loses its own control supply and cannot be closed again remotely. Take the control feed from the battery side.`,
+        componentIds: [sw.id],
+        cableIds: [],
+        standard: 'general',
+      });
+    }
+    if (hold > 0 && p.closed !== false && !ctrl && !gnd) {
+      const isBat = isBatPos;
       const t = trace(net, portKey(sw.id, 'in'), isBat, { avoidComponents: new Set([sw.id]) }) ?? trace(net, portKey(sw.id, 'out'), isBat, { avoidComponents: new Set([sw.id]) });
       const bat = t ? byId.get(splitKey(t.target).component) : undefined;
       if (bat) {

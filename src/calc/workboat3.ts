@@ -127,7 +127,8 @@ export function workboatCode3Checks(project: Project, net: Network, loads: LoadC
   }
 
   // ---- 9.3.1.6 Battery disconnect switch ----------------------------------------
-  const dcLoads = loads.filter((l) => l.kind === 'dc' && l.bankId && l.supplyPath);
+  // A remote isolator's own control circuit is necessarily upstream of its contacts, so it is not a bypass.
+  const dcLoads = loads.filter((l) => l.kind === 'dc' && l.bankId && l.supplyPath && net.components.get(l.loadId)?.type !== 'remote-isolator');
   for (const bank of banks) {
     const fed = dcLoads.filter((l) => l.bankId === bank.bankId);
     if (!fed.length) continue;

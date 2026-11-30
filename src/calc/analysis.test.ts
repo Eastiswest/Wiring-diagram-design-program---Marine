@@ -475,3 +475,57 @@ describe('remote battery isolator', () => {
     expect(a.checks.some((c) => c.id === `remote-manual-${sw.id}`)).toBe(true);
   });
 });
+
+describe('remote isolator control circuit', () => {
+  function rig(opts: { feedFromSwitched?: boolean; fuse?: boolean } = {}) {
+    const p = newProject('t', {}, 'workboat');
+    const bat = makeComponent(p, 'battery', 0, 0, { voltage: 12, capacityAh: 100, chemistry: 'agm', bankId: 'house' });
+    const main = makeComponent(p, 'fuse', 0, 0, { rating: 30 });
+    const sw = makeComponent(p, 'remote-isolator', 0, 0, { latching: false, holdCurrentA: 0.5 });
+    const ctlFuse = makeComponent(p, 'fuse', 0, 0, { rating: 3, protectionType: 'blade' });
+    const helm = makeComponent(p, 'control-switch', 0, 0, { name: 'Helm switch' });
+    const load = makeComponent(p, 'dc-load', 0, 0, { amps: 10, voltage: 12, hoursPerDay: 1, category: 'navigation' });
+    p.components.push(bat, main, sw, ctlFuse, helm, load);
+    const w = (a: typeof bat, ap: string, b: typeof bat, bp: string, len = 1) => {
+      const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
+      p.cables.push(c);
+      return c;
+    };
+    w(bat, 'pos', main, 'in', 0.1);
+    w(main, 'out', sw, 'in');
+    w(sw, 'out', load, 'pos', 2);
+    w(load, 'neg', bat, 'neg', 2);
+    // Control feed: from the battery side (main fuse output) or, wrongly, from the switched side.
+    if (opts.fuse === false) w(opts.feedFromSwitched ? sw : main, 'out', helm, 'in', 0.3);
+    else {
+      w(opts.feedFromSwitched ? sw : main, 'out', ctlFuse, 'in', 0.3);
+      w(ctlFuse, 'out', helm, 'in', 5);
+    }
+    const ctrl = w(helm, 'out', sw, 'ctrl', 5);
+    w(sw, 'gnd', bat, 'neg', 1);
+    return { p, sw, ctrl };
+  }
+  it('sizes the control wire and counts the coil against the bank', () => {
+    const { p, sw, ctrl } = rig();
+    const a = analyse(p);
+    // The bare test boat has no bilge pump or radio; those Workboat Code reminders are not about the control circuit.
+    expect(a.checks.filter((c) => c.severity !== 'info' && c.standard !== 'WB3').map((c) => c.message)).toEqual([]);
+    const control = a.loads.find((l) => l.loadId === sw.id)!;
+    expect(control.bankId).toBe('house');
+    expect(control.protection[0].rating).toBe(3);
+    const r = a.cables.find((c) => c.cableId === ctrl.id)!;
+    expect(r.loadCurrentA).toBeCloseTo(0.5);
+    expect(r.csa).toBeGreaterThanOrEqual(1);
+    // 10 A for 1 h plus the 0.5 A coil for 24 h, counted once
+    expect(a.banks[0].dailyAh).toBeCloseTo(22);
+  });
+  it('warns when the control feed comes from the switched side', () => {
+    const { p, sw } = rig({ feedFromSwitched: true });
+    expect(analyse(p).checks.some((c) => c.id === `remote-control-source-${sw.id}`)).toBe(true);
+  });
+  it('warns when control and ground are left unwired', () => {
+    const { p, sw } = rig();
+    p.cables = p.cables.filter((c) => !(c.to.component === sw.id && c.to.port === 'ctrl') && !(c.from.component === sw.id && c.from.port === 'gnd'));
+    expect(analyse(p).checks.some((c) => c.id === `remote-control-${sw.id}`)).toBe(true);
+  });
+});

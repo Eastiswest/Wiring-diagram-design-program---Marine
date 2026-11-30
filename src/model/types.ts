@@ -78,6 +78,7 @@ export type ComponentType =
   | 'n2k-backbone'
   | 'n2k-device'
   | 'n2k-power'
+  | 'control-switch'
   | 'terminal-block'
   | 'junction';
 

@@ -117,22 +117,25 @@ export function Symbol({ component, width, height }: Props): ReactElement {
         </g>
       );
     case 'remote-isolator': {
-      const y = cy - 8;
+      const y = 28;
       const open = p.closed === false;
+      const coilY = 44;
       return (
         <g>
           <Box width={width} height={height} />
           {ref}
+          <Text x={cx} y={12} size={7}>REMOTE</Text>
+          <Text x={width - 4} y={12} size={9} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
           <line x1={8} y1={y} x2={cx - 10} y2={y} stroke={stroke} strokeWidth={2} />
-          <line x1={cx - 10} y1={y} x2={cx + 10} y2={open ? y - 12 : y - 4} stroke={stroke} strokeWidth={2} />
+          <line x1={cx - 10} y1={y} x2={cx + 10} y2={open ? y - 11 : y - 3} stroke={stroke} strokeWidth={2} />
           <line x1={cx + 10} y1={y} x2={width - 8} y2={y} stroke={stroke} strokeWidth={2} />
           <circle cx={cx - 10} cy={y} r={2.5} fill={stroke} />
           <circle cx={cx + 10} cy={y} r={2.5} fill={stroke} />
-          <line x1={cx} y1={y - 2} x2={cx} y2={cy + 8} stroke={stroke} strokeDasharray="2 2" />
-          <rect x={cx - 9} y={cy + 8} width={18} height={10} fill="none" stroke={stroke} strokeWidth={1.5} />
-          <line x1={cx - 9} y1={cy + 18} x2={cx + 9} y2={cy + 8} stroke={stroke} strokeWidth={1} />
-          <Text x={width - 4} y={12} size={9} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
-          <Text x={cx} y={height - 3} size={7}>{`REMOTE${p.controlFrom ? ` · ${p.controlFrom}` : ''}`}</Text>
+          <line x1={cx} y1={y - 2} x2={cx} y2={coilY} stroke={stroke} strokeDasharray="2 2" />
+          <rect x={cx - 10} y={coilY} width={20} height={11} fill="none" stroke={stroke} strokeWidth={1.5} />
+          <line x1={cx - 10} y1={coilY + 11} x2={cx + 10} y2={coilY} stroke={stroke} strokeWidth={1} />
+          <polyline points={`${cx - 10},${coilY + 5.5} ${width / 3},${coilY + 5.5} ${width / 3},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
+          <polyline points={`${cx + 10},${coilY + 5.5} ${(2 * width) / 3},${coilY + 5.5} ${(2 * width) / 3},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
         </g>
       );
     }
@@ -372,6 +375,21 @@ export function Symbol({ component, width, height }: Props): ReactElement {
           <Text x={cx} y={cy + 6} size={10}>{p.name}</Text>
         </g>
       );
+    case 'control-switch': {
+      const open = p.closed === false;
+      return (
+        <g>
+          <Box width={width} height={height} />
+          <line x1={6} y1={cy + 4} x2={cx - 9} y2={cy + 4} stroke={stroke} strokeWidth={1.5} />
+          <line x1={cx - 9} y1={cy + 4} x2={cx + 9} y2={open ? cy - 7 : cy + 1} stroke={stroke} strokeWidth={1.5} />
+          <line x1={cx + 9} y1={cy + 4} x2={width - 6} y2={cy + 4} stroke={stroke} strokeWidth={1.5} />
+          <circle cx={cx - 9} cy={cy + 4} r={2} fill={stroke} />
+          <circle cx={cx + 9} cy={cy + 4} r={2} fill={stroke} />
+          <Text x={cx} y={11} size={8} weight={600}>{component.ref}</Text>
+          <Text x={cx} y={height + 11} size={8}>{p.name}</Text>
+        </g>
+      );
+    }
     case 'terminal-block':
       return (
         <g>
