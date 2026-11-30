@@ -32,6 +32,22 @@ export function SettingsView() {
           <label className="field"><span className="field-label">Vessel name</span><input value={v.name} onChange={(e) => updateVessel({ name: e.target.value })} /></label>
           <label className="field"><span className="field-label">Vessel type</span><input value={v.type} onChange={(e) => updateVessel({ type: e.target.value })} /></label>
           <label className="field"><span className="field-label">Length overall <em>m</em></span><input type="number" step={0.1} value={v.loaM ?? ''} onChange={(e) => updateVessel({ loaM: e.target.value ? Number(e.target.value) : undefined })} /></label>
+          <label className="field">
+            <span className="field-label">Area category (MCA)</span>
+            <select value={v.areaCategory ?? ''} onChange={(e) => updateVessel({ areaCategory: e.target.value === '' ? undefined : Number(e.target.value) })}>
+              <option value="">Not set</option>
+              {[0, 1, 2, 3, 4, 5, 6].map((c) => <option key={c} value={c}>Category {c}</option>)}
+            </select>
+          </label>
+          <label className="field"><span className="field-label">Code appendices applied</span><input placeholder="e.g. Appendix 3" value={v.codeAppendices ?? ''} onChange={(e) => updateVessel({ codeAppendices: e.target.value })} /></label>
+          <label className="field">
+            <span className="field-label">Propulsion</span>
+            <select value={v.propulsion ?? ''} onChange={(e) => updateVessel({ propulsion: (e.target.value || undefined) as typeof v.propulsion })}>
+              <option value="">Not set</option>
+              {['outboard', 'inboard', 'sterndrive', 'electric', 'sail', 'other'].map((x) => <option key={x} value={x}>{x}</option>)}
+            </select>
+          </label>
+          <label className="field"><span className="field-label">Number of engines</span><input type="number" min={0} step={1} value={v.engineCount ?? ''} onChange={(e) => updateVessel({ engineCount: e.target.value ? Number(e.target.value) : undefined })} /></label>
           <label className="field"><span className="field-label">Builder</span><input value={v.builder ?? ''} onChange={(e) => updateVessel({ builder: e.target.value })} /></label>
           <label className="field"><span className="field-label">Hull number</span><input value={v.hullNumber ?? ''} onChange={(e) => updateVessel({ hullNumber: e.target.value })} /></label>
           <label className="field"><span className="field-label">Designer</span><input value={v.designer ?? ''} onChange={(e) => updateVessel({ designer: e.target.value })} /></label>

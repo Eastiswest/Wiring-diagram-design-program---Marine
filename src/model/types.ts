@@ -238,6 +238,13 @@ export interface VesselInfo {
   designer?: string;
   drawingNumber?: string;
   revision?: string;
+  /** MCA area category of operation, 0 (unrestricted) to 6 */
+  areaCategory?: number;
+  /** Number of propulsion engines */
+  engineCount?: number;
+  propulsion?: 'outboard' | 'inboard' | 'sterndrive' | 'electric' | 'sail' | 'other';
+  /** Appendices or annexes of the code the vessel is certified under, free text */
+  codeAppendices?: string;
 }
 
 export interface Project {

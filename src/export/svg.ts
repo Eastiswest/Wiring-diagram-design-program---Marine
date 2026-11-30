@@ -99,7 +99,7 @@ export function schematicSvg(project: Project, analysis: Analysis): string {
   parts.push(`<text x="8" y="17" font-size="13" font-weight="700" fill="#111">${esc(project.name)}</text>`);
   parts.push(`<text x="${tbW - 8}" y="17" font-size="10" text-anchor="end" fill="#111">${esc(`${v.drawingNumber ?? ''} ${v.revision ? `Rev ${v.revision}` : ''}`)}</text>`);
   const rows = [
-    ['Vessel', `${v.name}${v.type ? ` · ${v.type}` : ''}${v.loaM ? ` · ${v.loaM} m` : ''}`],
+    ['Vessel', `${v.name}${v.type ? ` · ${v.type}` : ''}${v.loaM ? ` · ${v.loaM} m` : ''}${v.areaCategory !== undefined ? ` · Cat ${v.areaCategory}` : ''}${v.codeAppendices ? ` · ${v.codeAppendices}` : ''}${v.engineCount ? ` · ${v.engineCount} x ${v.propulsion ?? 'engine'}` : ''}`],
     ['Standards', stds],
     ['Date', new Date().toISOString().slice(0, 10) + (v.designer ? ` · ${v.designer}` : '')],
     ['Checks', `${errors} errors, ${warnings} warnings · sizes marked auto by the tool, verify before issue`],
