@@ -19,7 +19,8 @@ import type { Analysis } from '../../calc/analysis';
 import { portDef } from '../../model/catalogue';
 import type { ComponentType } from '../../model/types';
 import { useProject } from '../../store/project';
-import { CableEdge, type CableEdgeType } from './CableEdge';
+import { CableEdge, RoutingContext, type CableEdgeType, type RoutingObstacles } from './CableEdge';
+import { nodeSize } from './layout';
 import { ComponentNode, type ComponentNodeType } from './ComponentNode';
 import { Inspector } from './Inspector';
 import { DRAG_MIME, Palette } from './Palette';
@@ -41,6 +42,13 @@ function Canvas({ analysis, showLabels }: { analysis: Analysis; showLabels: bool
   const [edges, setEdges, onEdgesChange] = useEdgesState<CableEdgeType>([]);
   const rf = useReactFlow();
   const wrapper = useRef<HTMLDivElement>(null);
+
+  // Component rectangles for cable routing. Taken from the saved positions, so while one
+  // component is dragged only its own cables re-route; the rest follow when it is dropped.
+  const routing = useMemo<RoutingObstacles>(() => {
+    const rects = project.components.map((c) => ({ id: c.id, rect: { x: c.x, y: c.y, ...nodeSize(c) } }));
+    return { rects, key: rects.map((r) => `${r.id}:${r.rect.x},${r.rect.y},${r.rect.width},${r.rect.height}`).join('|') };
+  }, [project.components]);
 
   const severityByComponent = useMemo(() => {
     const m = new Map<string, { errors: number; warnings: number }>();
@@ -175,6 +183,7 @@ function Canvas({ analysis, showLabels }: { analysis: Analysis; showLabels: bool
     <>
       <Palette onAdd={addAtCentre} />
       <div className="canvas" ref={wrapper} onDrop={onDrop} onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}>
+        <RoutingContext.Provider value={routing}>
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -208,6 +217,7 @@ function Canvas({ analysis, showLabels }: { analysis: Analysis; showLabels: bool
           <Controls />
           <MiniMap pannable zoomable nodeStrokeWidth={2} />
         </ReactFlow>
+        </RoutingContext.Provider>
       </div>
     </>
   );

@@ -3,7 +3,6 @@
  * editor into a self-contained SVG with a title block, so the output is a
  * true vector drawing rather than a screenshot.
  */
-import { Position, getSmoothStepPath } from '@xyflow/react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { Analysis } from '../calc/analysis';
@@ -11,9 +10,9 @@ import { CONDUCTOR_COLOURS } from '../data/cableTables';
 import { STANDARDS } from '../model/rulebooks';
 import type { Project } from '../model/types';
 import { nodeSize, portPositions, strokeForCsa } from '../ui/schematic/layout';
+import { routeCable, routeOptionsFor } from '../ui/schematic/routing';
 import { Symbol } from '../ui/schematic/symbols';
 
-const POS: Record<string, Position> = { left: Position.Left, right: Position.Right, top: Position.Top, bottom: Position.Bottom };
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -39,6 +38,7 @@ export function schematicSvg(project: Project, analysis: Analysis): string {
   parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="Inter, system-ui, sans-serif">`);
   parts.push(`<rect width="${width}" height="${height}" fill="#ffffff"/>`);
   parts.push(`<g transform="translate(${pad - minX},${pad - minY})">`);
+  const rects = comps.map((c) => ({ x: c.x, y: c.y, ...nodeSize(c) }));
   // Cables underneath symbols
   for (const w of project.cables) {
     const a = comps.find((c) => c.id === w.from.component);
@@ -53,15 +53,15 @@ export function schematicSvg(project: Project, analysis: Analysis): string {
       parts.push(`<line x1="${a.x + pa.x}" y1="${a.y + pa.y}" x2="${b.x + pb.x}" y2="${b.y + pb.y}" stroke="#6b7280" stroke-width="6" stroke-linecap="round"/>`);
       continue;
     }
-    const [d, lx, ly] = getSmoothStepPath({
-      sourceX: a.x + pa.x,
-      sourceY: a.y + pa.y,
-      targetX: b.x + pb.x,
-      targetY: b.y + pb.y,
-      sourcePosition: POS[pa.side],
-      targetPosition: POS[pb.side],
-      borderRadius: 6,
-    });
+    const route = routeCable(
+      { x: a.x + pa.x, y: a.y + pa.y, side: pa.side },
+      { x: b.x + pb.x, y: b.y + pb.y, side: pb.side },
+      rects,
+      routeOptionsFor(w.id, `${a.id}:${pa.id}`, `${b.id}:${pb.id}`),
+    );
+    const d = route.path;
+    const lx = route.labelX;
+    const ly = route.labelY;
     parts.push(`<path d="${d}" fill="none" stroke="${colour}" stroke-width="${strokeForCsa(r?.csa)}"/>`);
     const label = [w.params.tag, r?.stud ? 'stud' : '', r?.csa ? `${r.csa} mm²` : '', w.params.lengthM ? `${w.params.lengthM} m` : ''].filter(Boolean).join(' · ');
     const lw = label.length * 5.2 + 8;
