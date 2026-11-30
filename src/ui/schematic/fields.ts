@@ -65,7 +65,12 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
   alternator: [voltage, ratedA],
   'solar-array': [ratedW, { key: 'voltage', label: 'Open-circuit voltage', type: 'number', unit: 'V' }, { key: 'ratedA', label: 'Short-circuit current', type: 'number', unit: 'A', step: 0.1 }],
   mppt: [voltage, { ...ratedA, label: 'Rated charge current' }],
-  dcdc: [{ key: 'inputVoltage', label: 'Input voltage', type: 'select', unit: 'V', options: [12, 24, 48].map((v) => ({ value: v, label: `${v} V` })) }, { ...voltage, label: 'Output voltage' }, { ...ratedA, label: 'Rated output current' }],
+  dcdc: [
+    { key: 'inputVoltage', label: 'Input voltage', type: 'select', unit: 'V', options: [12, 24, 48].map((v) => ({ value: v, label: `${v} V` })) },
+    { ...voltage, label: 'Output voltage' },
+    { ...ratedA, label: 'Rated output current' },
+    { key: 'isolated', label: 'Galvanically isolated (separate input and output negatives)', type: 'checkbox', hint: 'Untick for a non-isolated unit whose negatives are common internally. The tool then treats IN- and OUT- as one terminal.' },
+  ],
   charger: [voltage, { ...ratedA, label: 'Charge current' }],
   inverter: [voltage, { ...ratedW, label: 'Continuous output' }, neLink],
   'inverter-charger': [voltage, { ...ratedW, label: 'Continuous inverter output' }, { key: 'chargerA', label: 'Charger current', type: 'number', unit: 'A' }, neLink],

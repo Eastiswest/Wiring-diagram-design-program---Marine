@@ -123,14 +123,14 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
     refPrefix: 'DC',
     width: 110,
     height: 90,
-    defaults: { name: 'DC-DC charger', inputVoltage: 12, voltage: 12, ratedA: 30 },
+    defaults: { name: 'DC-DC charger', inputVoltage: 12, voltage: 12, ratedA: 30, isolated: true },
     ports: () => [
       { id: 'inpos', label: 'IN+', kind: 'dc+', side: 'left' },
       { id: 'inneg', label: 'IN-', kind: 'dc-', side: 'left' },
       { id: 'pos', label: 'OUT+', kind: 'dc+', side: 'right' },
       { id: 'neg', label: 'OUT-', kind: 'dc-', side: 'right' },
     ],
-    description: 'Battery-to-battery charger or voltage converter.',
+    description: 'Battery-to-battery charger or voltage converter. Isolated units keep input and output negatives separate; non-isolated units common them internally.',
   },
   charger: {
     type: 'charger',

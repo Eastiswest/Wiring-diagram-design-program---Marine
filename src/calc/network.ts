@@ -43,6 +43,8 @@ export interface Network {
 function internalLinks(component: Component, ports: PortDef[]): [string, string][] {
   const links: [string, string][] = [];
   if (component.type === 'battery-switch' && component.params.closed === false) return links;
+  // A non-isolated DC-DC converter commons its input and output negatives.
+  if (component.type === 'dcdc' && component.params.isolated === false) links.push(['inneg', 'neg']);
   if (component.type === 'battery-selector') {
     const pos = component.params.position ?? 'both';
     if (pos === '1' || pos === 'both') links.push(['in1', 'out']);

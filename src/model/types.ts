@@ -151,6 +151,8 @@ export interface ComponentParams {
   position?: 'off' | '1' | '2' | 'both';
   /** Neutral-earth link present (inverters, generators, isolation transformers) */
   neutralEarthLink?: boolean;
+  /** DC-DC converter: galvanically isolated (separate input and output negatives) */
+  isolated?: boolean;
   /** Free text */
   notes?: string;
   location?: string;

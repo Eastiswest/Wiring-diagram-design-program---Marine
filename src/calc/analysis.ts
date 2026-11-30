@@ -876,6 +876,37 @@ export function analyse(project: Project): Analysis {
     }
   }
 
+  // ---- DC-DC converter isolation ------------------------------------------------
+  for (const conv of comps.filter((c) => c.type === 'dcdc')) {
+    const isolated = conv.params.isolated !== false;
+    const outNegWired = project.cables.some((w) => (w.from.component === conv.id && w.from.port === 'neg') || (w.to.component === conv.id && w.to.port === 'neg'));
+    const inNegWired = project.cables.some((w) => (w.from.component === conv.id && w.from.port === 'inneg') || (w.to.component === conv.id && w.to.port === 'inneg'));
+    if (!isolated && inNegWired && outNegWired) {
+      // Is there any negative path between input and output other than through the converter itself?
+      const external = trace(net, portKey(conv.id, 'inneg'), (_k, comp, p) => comp.id === conv.id && p.id === 'neg', { avoidComponents: new Set([conv.id]) });
+      if (!external) {
+        checks.push({
+          id: `dcdc-common-neg-${conv.id}`,
+          severity: 'warning',
+          message: `${conv.ref} ${conv.params.name} is non-isolated and is the only negative link between its input and output systems. Output return current flows through the converter's common negative; bond the two negatives externally with a sized conductor or use an isolated unit.`,
+          componentIds: [conv.id],
+          cableIds: [],
+          standard: 'BMEA',
+        });
+      }
+    }
+    if (isolated && inNegWired && !outNegWired) {
+      checks.push({
+        id: `dcdc-floating-out-${conv.id}`,
+        severity: 'error',
+        message: `${conv.ref} ${conv.params.name} is isolated but its output negative is not wired. An isolated converter's output has no return path without it.`,
+        componentIds: [conv.id],
+        cableIds: [],
+        standard: 'general',
+      });
+    }
+  }
+
   // ---- Battery selector switches ---------------------------------------------
   for (const sw of comps.filter((c) => c.type === 'battery-selector')) {
     const pos = sw.params.position ?? 'both';

@@ -85,6 +85,7 @@ export function Symbol({ component, width, height }: Props): ReactElement {
           <Text x={cx - 10} y={cy - 4} size={9}>{component.type === 'charger' ? '~' : '='}</Text>
           <Text x={cx + 10} y={cy + 9} size={9}>=</Text>
           <Text x={width - 6} y={12} size={10} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
+          {component.type === 'dcdc' ? <Text x={width - 6} y={24} size={8} anchor="end">{p.isolated === false ? 'NON-ISOLATED' : 'ISOLATED'}</Text> : null}
           {title}
         </g>
       );

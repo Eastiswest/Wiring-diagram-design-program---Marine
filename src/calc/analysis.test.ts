@@ -298,3 +298,39 @@ describe('MRBF terminal fuse', () => {
     expect(a.checks.filter((c) => c.severity !== 'info').map((c) => c.message)).toEqual([]);
   });
 });
+
+describe('DC-DC isolation', () => {
+  function rig(isolated: boolean, wireOutNeg: boolean) {
+    const p = newProject('t', {}, 'leisure');
+    const bat = makeComponent(p, 'battery', 0, 0, { voltage: 48, capacityAh: 100, chemistry: 'lifepo4', bankId: 'house' });
+    const dcdc = makeComponent(p, 'dcdc', 0, 0, { inputVoltage: 48, voltage: 12, ratedA: 30, isolated });
+    const fuse = makeComponent(p, 'fuse', 0, 0, { rating: 10 });
+    const load = makeComponent(p, 'dc-load', 0, 0, { watts: 60, voltage: 12, hoursPerDay: 1 });
+    p.components.push(bat, dcdc, fuse, load);
+    const w = (a: typeof bat, ap: string, b: typeof bat, bp: string, len = 1) => p.cables.push(makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len }));
+    w(bat, 'pos', dcdc, 'inpos');
+    w(bat, 'neg', dcdc, 'inneg');
+    w(dcdc, 'pos', fuse, 'in', 0.2);
+    w(fuse, 'out', load, 'pos', 4);
+    if (wireOutNeg) w(load, 'neg', dcdc, 'neg', 4);
+    else w(load, 'neg', bat, 'neg', 4);
+    return { p, load };
+  }
+  it('flags a floating output on an isolated converter', () => {
+    const { p } = rig(true, false);
+    const a = analyse(p);
+    expect(a.checks.some((c) => c.id.startsWith('dcdc-floating-out'))).toBe(true);
+  });
+  it('lets a non-isolated converter return through the common negative', () => {
+    const { p, load } = rig(false, false);
+    const a = analyse(p);
+    const l = a.loads.find((x) => x.loadId === load.id)!;
+    expect(l.returnPath).toBeDefined();
+    expect(a.checks.some((c) => c.id.startsWith('dcdc-floating-out'))).toBe(false);
+  });
+  it('warns when a non-isolated converter is the only negative link', () => {
+    const { p } = rig(false, true);
+    const a = analyse(p);
+    expect(a.checks.some((c) => c.id.startsWith('dcdc-common-neg'))).toBe(true);
+  });
+});
