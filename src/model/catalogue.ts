@@ -249,6 +249,21 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
     ],
     description: 'Fuse. Rating is checked against the cable it protects and the circuit current.',
   },
+  'battery-selector-12': {
+    type: 'battery-selector-12',
+    label: 'Battery selector (1-2-OFF)',
+    category: 'dc-distribution',
+    refPrefix: 'S',
+    width: 100,
+    height: 80,
+    defaults: { name: 'Battery selector', ratedA: 300, position: '1' },
+    ports: () => [
+      { id: 'in1', label: '1', kind: 'dc+', side: 'left' },
+      { id: 'in2', label: '2', kind: 'dc+', side: 'left' },
+      { id: 'out', label: 'COM', kind: 'dc+', side: 'right' },
+    ],
+    description: 'Three-position selector joining bank 1 or bank 2 to the common output, with no BOTH position, so the two banks can never be paralleled through it. The position set here is used for the calculations.',
+  },
   'terminal-fuse': {
     type: 'terminal-fuse',
     label: 'MRBF terminal fuse',
@@ -707,4 +722,9 @@ export function isDcSource(type: ComponentType): boolean {
 /** Fuses that bolt straight onto a battery stud through their 'in' port. */
 export function isStudFuse(type: ComponentType | undefined): boolean {
   return type === 'terminal-fuse' || type === 'terminal-fuse-block';
+}
+
+/** Two-bank selector switches, with or without a BOTH position. */
+export function isSelector(type: ComponentType | undefined): boolean {
+  return type === 'battery-selector' || type === 'battery-selector-12';
 }

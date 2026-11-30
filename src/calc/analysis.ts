@@ -2,7 +2,7 @@
  * Full design analysis: load circuits, cable currents, automatic sizing,
  * voltage drop, battery bank budget and rule checks.
  */
-import { isAcLoad, isDcLoad, isStudFuse } from '../model/catalogue';
+import { isAcLoad, isDcLoad, isSelector, isStudFuse } from '../model/catalogue';
 import type { Cable, Component, InsulationTemp, NetKind, Project, RulebookSettings, StandardId } from '../model/types';
 import { AMPACITY, CONDUCTOR_COLOURS, CSA_SIZES, ambientFactor, baseAmpacity, bundlingFactor } from '../data/cableTables';
 import { workboatCode3Checks } from './workboat3';
@@ -966,7 +966,7 @@ export function analyse(project: Project): Analysis {
         const reach = reachable(net, portKey(farId, w.from.component === bat.id ? w.to.port : w.from.port));
         const others = [...reach].some((k) => {
           const comp = byId.get(splitKey(k).component);
-          return comp && comp.id !== bat.id && comp.type !== 'starter' && comp.type !== 'battery-switch' && comp.type !== 'remote-isolator' && comp.type !== 'battery-selector' && comp.type !== 'junction' && comp.type !== 'terminal-block';
+          return comp && comp.id !== bat.id && comp.type !== 'starter' && comp.type !== 'battery-switch' && comp.type !== 'remote-isolator' && !isSelector(comp.type) && comp.type !== 'junction' && comp.type !== 'terminal-block';
         });
         return others;
       });
@@ -1015,8 +1015,8 @@ export function analyse(project: Project): Analysis {
   }
 
   // ---- Battery selector switches ---------------------------------------------
-  for (const sw of comps.filter((c) => c.type === 'battery-selector')) {
-    const pos = sw.params.position ?? 'both';
+  for (const sw of comps.filter((c) => isSelector(c.type))) {
+    const pos = sw.params.position ?? (sw.type === 'battery-selector' ? 'both' : '1');
     const bat = (port: string) => {
       const t = trace(net, portKey(sw.id, port), (_k, comp, p) => comp.type === 'battery' && p.id === 'pos', { avoidComponents: new Set([sw.id]) });
       return t ? byId.get(splitKey(t.target).component) : undefined;

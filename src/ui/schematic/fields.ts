@@ -91,6 +91,20 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
     { key: 'manualOverride', label: 'Can be operated by hand at the switch', type: 'checkbox' },
     { key: 'controlFrom', label: 'Controlled from', type: 'text' },
   ],
+  'battery-selector-12': [
+    ratedA,
+    {
+      key: 'position',
+      label: 'Position used for calculations',
+      type: 'select',
+      options: [
+        { value: 'off', label: 'OFF' },
+        { value: '1', label: '1' },
+        { value: '2', label: '2' },
+      ],
+      hint: 'Check the design in each position you expect to use.',
+    },
+  ],
   'battery-selector': [
     ratedA,
     {

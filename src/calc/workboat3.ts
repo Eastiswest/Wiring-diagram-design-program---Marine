@@ -14,6 +14,7 @@
  * This module adds the checks the Code itself states, and a checklist for the
  * requirements that a wiring schematic cannot show.
  */
+import { isSelector } from '../model/catalogue';
 import type { Component, Project, VesselInfo } from '../model/types';
 import type { BankAnalysis, CheckResult, LoadCircuit } from './analysis';
 import { buildNetwork, portKey, reachable, splitKey, type Hop, type Network } from './network';
@@ -56,7 +57,7 @@ export function workboatCode3Checks(project: Project, net: Network, loads: LoadC
   const potential = buildNetwork({
     ...project,
     components: project.components.map((c) =>
-      c.type === 'battery-switch' || c.type === 'remote-isolator' ? { ...c, params: { ...c.params, closed: true } } : c.type === 'battery-selector' ? { ...c, params: { ...c.params, position: 'both' as const } } : c,
+      c.type === 'battery-switch' || c.type === 'remote-isolator' ? { ...c, params: { ...c.params, closed: true } } : isSelector(c.type) ? { ...c, params: { ...c.params, position: 'both' as const } } : c,
     ),
   });
 
@@ -132,7 +133,7 @@ export function workboatCode3Checks(project: Project, net: Network, loads: LoadC
   for (const bank of banks) {
     const fed = dcLoads.filter((l) => l.bankId === bank.bankId);
     if (!fed.length) continue;
-    const withSwitch = fed.filter((l) => componentsOnPath(net, l.supplyPath).some((c) => c.type === 'battery-switch' || c.type === 'remote-isolator' || c.type === 'battery-selector'));
+    const withSwitch = fed.filter((l) => componentsOnPath(net, l.supplyPath).some((c) => c.type === 'battery-switch' || c.type === 'remote-isolator' || isSelector(c.type)));
     if (withSwitch.length === 0) {
       push(
         `disconnect-${bank.bankId}`,

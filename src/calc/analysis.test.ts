@@ -632,3 +632,37 @@ describe('split charge relay', () => {
     expect(a.banks.find((b) => b.bankId === 'start')!.chargeCurrentA).toBe(0);
   });
 });
+
+describe('1-2-OFF battery selector', () => {
+  function rig(position: 'off' | '1' | '2') {
+    const p = newProject('t', {}, 'workboat');
+    p.vessel.engineCount = 1;
+    const b1 = makeComponent(p, 'battery', 0, 0, { name: 'One', voltage: 12, capacityAh: 100, chemistry: 'agm', bankId: 'one' });
+    const b2 = makeComponent(p, 'battery', 0, 0, { name: 'Two', voltage: 12, capacityAh: 100, chemistry: 'agm', bankId: 'two' });
+    const sw = makeComponent(p, 'battery-selector-12', 0, 0, { position });
+    const m = makeComponent(p, 'starter', 0, 0, { amps: 300 });
+    const alt = makeComponent(p, 'alternator', 0, 0, { ratedA: 40 });
+    const altFuse = makeComponent(p, 'fuse', 0, 0, { rating: 60 });
+    p.components.push(b1, b2, sw, m, alt, altFuse);
+    const w = (a: typeof b1, ap: string, b: typeof b1, bp: string, len = 1) => p.cables.push(makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len }));
+    w(b1, 'pos', sw, 'in1', 0.5);
+    w(b2, 'pos', sw, 'in2', 0.5);
+    w(sw, 'out', m, 'pos', 2);
+    w(m, 'neg', b1, 'neg', 2);
+    w(b1, 'neg', b2, 'neg', 0.5);
+    w(alt, 'pos', altFuse, 'in', 0.3);
+    w(altFuse, 'out', sw, 'out', 0.3);
+    w(alt, 'neg', b1, 'neg', 2);
+    return { p, m };
+  }
+  it('connects only the selected bank', () => {
+    expect(analyse(rig('1').p).loads[0].bankId).toBe('one');
+    expect(analyse(rig('2').p).loads[0].bankId).toBe('two');
+    expect(analyse(rig('off').p).loads[0].bankId).toBeUndefined();
+  });
+  it('serves as the change-over switch for the back-up starting battery without paralleling', () => {
+    const found = analyse(rig('1').p).checks.filter((c) => c.standard === 'WB3');
+    expect(found.some((c) => c.id.startsWith('wb3-start-backup'))).toBe(false);
+    expect(found.some((c) => c.id.startsWith('wb3-start-parallel'))).toBe(false);
+  });
+});

@@ -51,8 +51,9 @@ function internalLinks(component: Component, ports: PortDef[]): [string, string]
     if (component.params.closed === true) links.push(['a', 'b']);
     return links;
   }
-  if (component.type === 'battery-selector') {
-    const pos = component.params.position ?? 'both';
+  if (component.type === 'battery-selector' || component.type === 'battery-selector-12') {
+    // 'both' on a 1-2-OFF switch only arises in the "what could be connected" network.
+    const pos = component.params.position ?? (component.type === 'battery-selector' ? 'both' : '1');
     if (pos === '1' || pos === 'both') links.push(['in1', 'out']);
     if (pos === '2' || pos === 'both') links.push(['in2', 'out']);
     return links;

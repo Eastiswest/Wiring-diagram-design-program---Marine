@@ -54,6 +54,7 @@ export type ComponentType =
   | 'battery-switch'
   | 'remote-isolator'
   | 'battery-selector'
+  | 'battery-selector-12'
   | 'fuse'
   | 'terminal-fuse'
   | 'terminal-fuse-block'
