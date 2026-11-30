@@ -21,6 +21,10 @@ const VIEWS: { id: ViewId; label: string }[] = [
   { id: 'settings', label: 'Settings' },
 ];
 
+declare const __BUILD_ID__: string;
+declare const __BUILD_TIME__: string;
+const BUILD_LABEL = `build ${__BUILD_ID__} · ${new Date(__BUILD_TIME__).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+
 function isEditable(el: EventTarget | null): boolean {
   if (!(el instanceof HTMLElement)) return false;
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable;
@@ -119,6 +123,7 @@ export function App() {
           <div>
             <div className="brand-title">Marine Electrical Designer</div>
             <div className="brand-sub">{project.name}{dirty ? ' •' : ''}</div>
+            <div className="brand-build" title="Version of the tool you are running. If it is older than the latest change, press Ctrl+F5 to reload.">{BUILD_LABEL}</div>
           </div>
         </div>
         <nav className="tabs">
