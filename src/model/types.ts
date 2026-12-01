@@ -161,6 +161,8 @@ export interface ComponentParams {
   holdCurrentA?: number;
   /** Remote isolator: can be operated by hand at the switch */
   manualOverride?: boolean;
+  /** Remote isolator: rating of the internal fuse on the switch supply output, amps */
+  controlFuseA?: number;
   /** Remote isolator: where the control switch is */
   controlFrom?: string;
   /** Split charge relay: voltage sensitive, or switched by an ignition / D+ signal */

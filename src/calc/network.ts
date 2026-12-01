@@ -42,6 +42,9 @@ export interface Network {
 /** Components whose grouped ports are electrically joined, modelled through switch state. */
 function internalLinks(component: Component, ports: PortDef[]): [string, string][] {
   const links: [string, string][] = [];
+  // A remote isolator feeds its control switch from the battery (IN) side through an internal fuse,
+  // whether its main contacts are open or closed.
+  if (component.type === 'remote-isolator') links.push(['in', 'sw']);
   if ((component.type === 'battery-switch' || component.type === 'remote-isolator' || component.type === 'control-switch') && component.params.closed === false) return links;
   // A non-isolated DC-DC converter commons its input and output negatives.
   if (component.type === 'dcdc' && component.params.isolated === false) links.push(['inneg', 'neg']);
@@ -253,6 +256,11 @@ export function protectionOnPath(net: Network, hops: Hop[]): ProtectionOnPath[] 
           interruptA: comp.params.interruptA,
           protectionType: comp.params.protectionType,
         });
+      }
+    } else if (t === 'remote-isolator') {
+      // The internal fuse on the switch supply output protects the control wiring.
+      if ((a.port === 'sw' || b.port === 'sw') && !found.some((f) => f.componentId === comp.id && f.circuitId === 'control')) {
+        found.push({ componentId: comp.id, ref: `${comp.ref}/control fuse`, name: 'Internal control fuse', rating: comp.params.controlFuseA ?? 3, protectionType: 'blade', circuitId: 'control' });
       }
     } else if (t === 'dc-panel' || t === 'ac-panel' || t === 'terminal-fuse-block' || t === 'clb-block') {
       const outPort = [a.port, b.port].find((p) => p.startsWith('out_'));

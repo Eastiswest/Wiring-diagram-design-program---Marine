@@ -44,14 +44,12 @@ export function nextCableTag(project: Project): string {
 export function makeComponent(project: Project, type: ComponentType, x: number, y: number, params: Partial<ComponentParams> = {}): Component {
   const def = CATALOGUE[type];
   const defaults = JSON.parse(JSON.stringify(def.defaults)) as ComponentParams;
-  return {
-    id: uid('c'),
-    type,
-    x,
-    y,
-    ref: nextRef(project, type),
-    params: { ...defaults, ...params },
-  };
+  const ref = nextRef(project, type);
+  const merged = { ...defaults, ...params };
+  // A new battery is its own bank unless it is explicitly added to one; a shared default
+  // would silently merge separate batteries into a single bank.
+  if (type === 'battery' && params.bankId === undefined) merged.bankId = ref;
+  return { id: uid('c'), type, x, y, ref, params: merged };
 }
 
 export function defaultCableParams(project: Project, overrides: Partial<CableParams> = {}): CableParams {

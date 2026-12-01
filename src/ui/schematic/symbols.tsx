@@ -166,23 +166,36 @@ function BaseSymbol({ component, width, height }: Props): ReactElement {
     case 'remote-isolator': {
       const y = 28;
       const open = p.closed === false;
-      const coilY = 44;
+      const coilY = 46;
+      // Terminals along the bottom: SW+ (fused switch supply), CTRL, GND.
+      const swX = width / 4;
+      const ctrlX = width / 2;
+      const gndX = (3 * width) / 4;
+      const coilX = (ctrlX + gndX) / 2;
       return (
         <g>
           <Box width={width} height={height} />
           {ref}
-          <Text x={cx - 6} y={12} size={6}>REMOTE</Text>
+          <Text x={cx - 4} y={12} size={6}>REMOTE</Text>
           <Text x={width - 4} y={12} size={9} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
           <line x1={8} y1={y} x2={cx - 10} y2={y} stroke={stroke} strokeWidth={2} />
           <line x1={cx - 10} y1={y} x2={cx + 10} y2={open ? y - 11 : y - 3} stroke={stroke} strokeWidth={2} />
           <line x1={cx + 10} y1={y} x2={width - 8} y2={y} stroke={stroke} strokeWidth={2} />
           <circle cx={cx - 10} cy={y} r={2.5} fill={stroke} />
           <circle cx={cx + 10} cy={y} r={2.5} fill={stroke} />
-          <line x1={cx} y1={y - 2} x2={cx} y2={coilY} stroke={stroke} strokeDasharray="2 2" />
-          <rect x={cx - 10} y={coilY} width={20} height={11} fill="none" stroke={stroke} strokeWidth={1.5} />
-          <line x1={cx - 10} y1={coilY + 11} x2={cx + 10} y2={coilY} stroke={stroke} strokeWidth={1} />
-          <polyline points={`${cx - 10},${coilY + 5.5} ${width / 3},${coilY + 5.5} ${width / 3},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
-          <polyline points={`${cx + 10},${coilY + 5.5} ${(2 * width) / 3},${coilY + 5.5} ${(2 * width) / 3},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
+          {/* Internal fuse from the battery side to the switch supply terminal */}
+          <line x1={swX} y1={y} x2={swX} y2={height} stroke={stroke} strokeWidth={1.2} />
+          <circle cx={swX} cy={y} r={1.8} fill={stroke} />
+          <rect x={swX - 3.5} y={coilY - 2} width={7} height={15} fill={fill} stroke={stroke} strokeWidth={1.2} />
+          <line x1={swX} y1={coilY - 2} x2={swX} y2={coilY + 13} stroke={stroke} strokeWidth={1} />
+          {/* Actuator coil between CTRL and GND */}
+          <line x1={cx} y1={y - 2} x2={cx} y2={coilY - 6} stroke={stroke} strokeDasharray="2 2" />
+          <line x1={cx} y1={coilY - 6} x2={coilX} y2={coilY - 6} stroke={stroke} strokeDasharray="2 2" />
+          <line x1={coilX} y1={coilY - 6} x2={coilX} y2={coilY} stroke={stroke} strokeDasharray="2 2" />
+          <rect x={coilX - 9} y={coilY} width={18} height={10} fill="none" stroke={stroke} strokeWidth={1.5} />
+          <line x1={coilX - 9} y1={coilY + 10} x2={coilX + 9} y2={coilY} stroke={stroke} strokeWidth={1} />
+          <polyline points={`${coilX - 9},${coilY + 5} ${ctrlX},${coilY + 5} ${ctrlX},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
+          <polyline points={`${coilX + 9},${coilY + 5} ${gndX},${coilY + 5} ${gndX},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
         </g>
       );
     }

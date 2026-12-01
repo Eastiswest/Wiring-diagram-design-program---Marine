@@ -768,3 +768,98 @@ describe('Blue Sea ST CLB circuit breaker blocks', () => {
     expect(a.checks.some((c) => c.id.startsWith('clb-voltage-'))).toBe(true);
   });
 });
+
+describe('twin start batteries with a commoned negative', () => {
+  type C = ReturnType<typeof makeComponent>;
+  /** The reported drawing: each engine cranks from its own battery; the negatives are linked; an open switch can parallel the positives. */
+  function twin(sameBankId: boolean) {
+    const p = newProject('t', {}, 'leisure');
+    const add = (type: Parameters<typeof makeComponent>[1], params: Parameters<typeof makeComponent>[4]) => {
+      const c = makeComponent(p, type, 0, 0, params);
+      p.components.push(c);
+      return c;
+    };
+    const w = (a: C, ap: string, b: C, bp: string, len = 1) => {
+      const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
+      p.cables.push(c);
+      return c;
+    };
+    const b1 = add('battery', { name: 'Port starter bank', voltage: 12, capacityAh: 75, chemistry: 'agm', ...(sameBankId ? { bankId: 'house' } : {}) });
+    const b2 = add('battery', { name: 'Stbd starter bank', voltage: 12, capacityAh: 75, chemistry: 'agm', ...(sameBankId ? { bankId: 'house' } : {}) });
+    const m1 = add('starter', { name: 'Port starter', amps: 975 });
+    const m2 = add('starter', { name: 'Stbd starter', amps: 975 });
+    const s1 = add('battery-switch', {});
+    const s2 = add('battery-switch', {});
+    const link = add('battery-switch', { name: 'Emergency parallel', closed: false });
+    w(b1, 'pos', s1, 'in');
+    w(s1, 'out', m1, 'pos');
+    w(m1, 'neg', b1, 'neg');
+    w(b2, 'pos', s2, 'in');
+    w(s2, 'out', m2, 'pos');
+    w(m2, 'neg', b2, 'neg');
+    w(b1, 'pos', link, 'in');
+    w(link, 'out', b2, 'pos');
+    const negLink = w(b1, 'neg', b2, 'neg');
+    return { p, negLink };
+  }
+
+  it('gives new batteries their own bank, so the negative link carries nothing continuous', () => {
+    const { p, negLink } = twin(false);
+    const a = analyse(p);
+    expect(a.banks).toHaveLength(2);
+    const r = a.cables.find((c) => c.cableId === negLink.id)!;
+    expect(r.loadCurrentA).toBe(0);
+    expect(a.checks.filter((c) => c.severity === 'error').map((c) => c.message)).toEqual([]);
+  });
+
+  it('does not treat cranking as a continuous load on a link, even when the batteries share a bank id', () => {
+    const { p, negLink } = twin(true);
+    const a = analyse(p);
+    const r = a.cables.find((c) => c.cableId === negLink.id)!;
+    // One engine is cranked at a time, and cranking is momentary: no continuous load, no overload error.
+    expect(r.loadCurrentA).toBe(0);
+    expect(r.crankCurrentA).toBe(975);
+    expect(a.checks.some((c) => c.id.startsWith('cable-overload'))).toBe(false);
+    // The link is as heavy as the cranking cables on the terminals it joins.
+    const crankCable = a.cables.find((c) => c.fromPort === 'neg' && c.toPort === 'neg' && c.cableId !== negLink.id)!;
+    expect(r.csa).toBe(crankCable.csa);
+    // And the shared bank id is pointed out.
+    expect(a.checks.some((c) => c.id === 'bank-not-parallel-house')).toBe(true);
+  });
+});
+
+describe('remote isolator with a fused switch output', () => {
+  it('feeds the control switch from SW+ through its internal fuse, open or closed', () => {
+    for (const closed of [true, false]) {
+      const p = newProject('t', {}, 'leisure');
+      const bat = makeComponent(p, 'battery', 0, 0, { voltage: 12, capacityAh: 100, chemistry: 'agm' });
+      const main = makeComponent(p, 'fuse', 0, 0, { rating: 30 });
+      const iso = makeComponent(p, 'remote-isolator', 0, 0, { closed, controlFuseA: 2 });
+      const helm = makeComponent(p, 'control-switch', 0, 0, {});
+      const load = makeComponent(p, 'dc-load', 0, 0, { amps: 10, voltage: 12, hoursPerDay: 1 });
+      p.components.push(bat, main, iso, helm, load);
+      const w = (a: typeof bat, ap: string, b: typeof bat, bp: string, len = 1) => {
+        const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
+        p.cables.push(c);
+        return c;
+      };
+      w(bat, 'pos', main, 'in', 0.1);
+      w(main, 'out', iso, 'in');
+      w(iso, 'out', load, 'pos', 2);
+      w(load, 'neg', bat, 'neg', 2);
+      const toSwitch = w(iso, 'sw', helm, 'in', 5);
+      w(helm, 'out', iso, 'ctrl', 5);
+      w(iso, 'gnd', bat, 'neg', 1);
+      const a = analyse(p);
+      const control = a.loads.find((l) => l.loadId === iso.id)!;
+      expect(control.bankId).toBeDefined();
+      // Protected by the internal fuse first, with no separate fuse drawn.
+      expect(control.protection[0]).toMatchObject({ rating: 2, circuitId: 'control' });
+      expect(a.cables.find((c) => c.cableId === toSwitch.id)!.protectedBy!.rating).toBe(2);
+      expect(a.checks.some((c) => c.id.startsWith('remote-control'))).toBe(false);
+      expect(a.checks.some((c) => c.id.startsWith('unprotected-'))).toBe(false);
+      // The main load only has a supply when the contacts are closed.
+      expect(Boolean(a.loads.find((l) => l.loadId === load.id)!.bankId)).toBe(closed);
+    }
+  });
+});

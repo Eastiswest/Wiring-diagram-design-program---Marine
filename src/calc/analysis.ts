@@ -682,15 +682,25 @@ export function analyse(project: Project): Analysis {
   // Cables joining batteries of the same bank share the bank's current in a way the
   // path trace cannot see, so they are sized for the whole bank's load or charge current.
   const bankOf = (c: Component) => c.params.bankId ?? c.id;
+  // Continuous loads add up. Cranking is momentary and one engine is started at a time,
+  // so an interconnect sees the largest starter, as a cranking current, not a continuous one.
   const bankLoadA = new Map<string, number>();
-  for (const l of loads) if (l.kind === 'dc' && l.bankId) bankLoadA.set(l.bankId, (bankLoadA.get(l.bankId) ?? 0) + l.currentA);
+  const bankCrankA = new Map<string, number>();
+  for (const l of loads) {
+    if (l.kind !== 'dc' || !l.bankId) continue;
+    if (l.intermittent) bankCrankA.set(l.bankId, Math.max(bankCrankA.get(l.bankId) ?? 0, l.currentA));
+    else bankLoadA.set(l.bankId, (bankLoadA.get(l.bankId) ?? 0) + l.currentA);
+  }
+  const interconnects = new Set<string>();
   for (const cable of project.cables) {
     const a = byId.get(cable.from.component);
     const b = byId.get(cable.to.component);
     if (!a || !b || a.type !== 'battery' || b.type !== 'battery' || bankOf(a) !== bankOf(b)) continue;
     const bankId = bankOf(a);
+    interconnects.add(cable.id);
     loadCurrentOnCable.set(cable.id, Math.max(loadCurrentOnCable.get(cable.id) ?? 0, bankLoadA.get(bankId) ?? 0));
     chargeCurrentOnCable.set(cable.id, Math.max(chargeCurrentOnCable.get(cable.id) ?? 0, chargeIntoBank.get(bankId) ?? 0));
+    crankCurrentOnCable.set(cable.id, Math.max(crankCurrentOnCable.get(cable.id) ?? 0, bankCrankA.get(bankId) ?? 0));
   }
 
   // ---- Cable results and automatic sizing ---------------------------------
@@ -799,6 +809,41 @@ export function analyse(project: Project): Analysis {
         cableIds: [...cablesOn(load.supplyPath), ...cablesOn(load.returnPath)],
         standard: load.kind === 'dc' ? 'ISO10133' : 'ISO13297',
       });
+    }
+  }
+
+  // An interconnect within a bank is made the same size as the heaviest cable leaving the
+  // terminals it joins, which is how the cranking and voltage-drop sizing reaches it.
+  for (const id of interconnects) {
+    const r = cableResults.get(id);
+    const cable = net.cables.get(id);
+    if (!r || !cable || r.manual || !r.csa) continue;
+    const onTerminal = (w: Cable, end: Cable['from']) => (w.from.component === end.component && w.from.port === end.port) || (w.to.component === end.component && w.to.port === end.port);
+    for (const other of project.cables) {
+      if (interconnects.has(other.id) || (!onTerminal(other, cable.from) && !onTerminal(other, cable.to))) continue;
+      const size = cableResults.get(other.id)?.csa;
+      if (size && size > r.csa) r.csa = r.autoCsa = size;
+    }
+  }
+
+  // Batteries given the same bank id are treated as one paralleled bank. Say so when they are not wired that way.
+  {
+    const byBank = new Map<string, Component[]>();
+    for (const b of comps.filter((c) => c.type === 'battery')) (byBank.get(bankOf(b)) ?? byBank.set(bankOf(b), []).get(bankOf(b))!).push(b);
+    for (const [bankId, members] of byBank) {
+      if (members.length < 2) continue;
+      const joined = reachable(net, portKey(members[0].id, 'pos'));
+      const apart = members.slice(1).filter((m) => !joined.has(portKey(m.id, 'pos')));
+      if (apart.length) {
+        checks.push({
+          id: `bank-not-parallel-${bankId}`,
+          severity: 'warning',
+          message: `${[members[0], ...apart].map((m) => `${m.ref} ${m.params.name}`).join(' and ')} share the bank id "${bankId}" but their positives are not joined, so they are separate banks. They are being added together as one bank, which distorts the capacity and cable currents. Give each its own bank id in the battery settings.`,
+          componentIds: [members[0].id, ...apart.map((m) => m.id)],
+          cableIds: [],
+          standard: 'general',
+        });
+      }
     }
   }
 
@@ -1133,17 +1178,25 @@ export function analyse(project: Project): Analysis {
       checks.push({
         id: `remote-control-${sw.id}`,
         severity: 'warning',
-        message: `${sw.ref} ${p.name}: ${!ctrl && !gnd ? 'the control wire and the ground are' : !ctrl ? 'the control wire is' : 'the ground is'} not connected. Wire CTRL from a fused supply through the control switch, and GND to battery negative.`,
+        message: `${sw.ref} ${p.name}: ${!ctrl && !gnd ? 'the control wire and the ground are' : !ctrl ? 'the control wire is' : 'the ground is'} not connected. Wire SW+ to the control switch, the switch back to CTRL, and GND to battery negative.`,
         componentIds: [sw.id],
         cableIds: [],
         standard: 'general',
       });
     }
-    if (ctrl && trace(net, portKey(sw.id, 'ctrl'), isBatPos) && !trace(net, portKey(sw.id, 'ctrl'), isBatPos, { avoidComponents: new Set([sw.id]) })) {
+    // The control supply must not come through the isolator's own contacts.
+    const controlPath = ctrl ? trace(net, portKey(sw.id, 'ctrl'), isBatPos) : undefined;
+    const throughContacts = (controlPath?.hops ?? []).some((h) => {
+      if (h.cableId) return false;
+      const a = splitKey(h.from);
+      const b = splitKey(h.to);
+      return a.component === sw.id && b.component === sw.id && [a.port, b.port].sort().join() === 'in,out';
+    });
+    if (throughContacts) {
       checks.push({
         id: `remote-control-source-${sw.id}`,
         severity: 'warning',
-        message: `${sw.ref} ${p.name}: the control supply is taken from the switched side of the isolator. Once it opens it loses its own control supply and cannot be closed again remotely. Take the control feed from the battery side.`,
+        message: `${sw.ref} ${p.name}: the control supply is taken from the switched side of the isolator. Once it opens it loses its own control supply and cannot be closed again remotely. Feed the control switch from the isolator's fused SW+ output or from the battery side.`,
         componentIds: [sw.id],
         cableIds: [],
         standard: 'general',

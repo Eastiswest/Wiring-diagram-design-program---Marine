@@ -102,10 +102,18 @@ export const useProject = create<State>((set, get) => ({
     const idMap = new Map<string, string>();
     const newComponents: Component[] = [];
     const newCables: Cable[] = [];
+    const bankMap = new Map<string, string>();
     get().commit((d) => {
       for (const c of clipboard.components) {
         const copy = makeComponent({ ...d, components: [...d.components, ...newComponents] }, c.type, c.x + 40, c.y + 40, clone(c.params));
         copy.rotation = c.rotation;
+        // Pasted batteries form their own bank (together, if several of one bank were copied),
+        // not an extension of the bank they were copied from.
+        if (c.type === 'battery') {
+          const from = c.params.bankId ?? c.id;
+          if (!bankMap.has(from)) bankMap.set(from, copy.ref);
+          copy.params.bankId = bankMap.get(from);
+        }
         idMap.set(c.id, copy.id);
         newComponents.push(copy);
       }
