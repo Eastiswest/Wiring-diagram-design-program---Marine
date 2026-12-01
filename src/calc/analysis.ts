@@ -103,6 +103,20 @@ export interface CableResult {
   issues: string[];
 }
 
+/** One charging source that can reach a bank. */
+export interface ChargeContribution {
+  sourceId: string;
+  ref: string;
+  name: string;
+  type: string;
+  /** Current it can deliver into this bank (limited by any relay on the way) */
+  amps: number;
+  /** Running hours per day, when entered on the source */
+  hoursPerDay?: number;
+  /** Reaches the bank through a split charge relay */
+  viaRelay: boolean;
+}
+
 export interface BankAnalysis {
   bankId: string;
   name: string;
@@ -111,9 +125,21 @@ export interface BankAnalysis {
   chemistry: string;
   capacityAh: number;
   usableAh: number;
+  /** Energy the loads take in a day; never more than peakLoadA for 24 h */
   dailyAh: number;
+  /** dailyAh spread over 24 h */
+  averageLoadA: number;
+  /** Every continuous load on at once. Cranking is excluded. */
   peakLoadA: number;
+  /** Days the usable capacity lasts with no charging at all */
   autonomyDays: number;
+  /** Hours the usable capacity lasts at peak load with no charging */
+  peakRuntimeHours: number;
+  chargeSources: ChargeContribution[];
+  /** Charge available per day from the sources that have running hours entered; undefined when none has */
+  chargeAhPerDay?: number;
+  /** Some source reaching the bank has no running hours entered */
+  chargeHoursMissing: boolean;
   /** All charge sources reaching the bank, amps */
   chargeCurrentA: number;
   /** Regulated chargers only (mains, DC-DC, solar), amps */
@@ -508,13 +534,46 @@ export function analyseAsDrawn(project: Project): Analysis {
     return { supply, ret };
   };
 
+  /**
+   * Hours per day and duty cycle as used in the energy budget. Out-of-range
+   * entries (more than 24 h, or a duty cycle typed as a percentage) would
+   * otherwise give a daily figure the load could never draw.
+   */
+  const usage = (c: Component) => {
+    const rawHours = c.params.hoursPerDay ?? 0;
+    const rawDuty = c.params.dutyCycle ?? 1;
+    const hours = Math.min(24, Math.max(0, rawHours));
+    const duty = Math.min(1, Math.max(0, rawDuty));
+    if (hours !== rawHours && !checks.some((x) => x.id === `usage-hours-${c.id}`)) {
+      checks.push({
+        id: `usage-hours-${c.id}`,
+        severity: 'warning',
+        message: `${c.ref} ${c.params.name}: hours per day is entered as ${rawHours}. It must be between 0 and 24, so ${hours} h is used in the energy budget.`,
+        componentIds: [c.id],
+        cableIds: [],
+        standard: 'general',
+      });
+    }
+    if (duty !== rawDuty && !checks.some((x) => x.id === `usage-duty-${c.id}`)) {
+      checks.push({
+        id: `usage-duty-${c.id}`,
+        severity: 'warning',
+        message: `${c.ref} ${c.params.name}: duty cycle is entered as ${rawDuty}. It is a fraction between 0 and 1 (0.4 means on for 40 % of the time), not a percentage, so ${duty} is used in the energy budget.`,
+        componentIds: [c.id],
+        cableIds: [],
+        standard: 'general',
+      });
+    }
+    return { hours, duty };
+  };
+
   for (const c of dcLoadComponents) {
     const p = c.params;
     const voltage = p.voltage ?? 12;
     let currentA = 0;
     let watts = 0;
-    let hours = p.hoursPerDay ?? 0;
-    const duty = p.dutyCycle ?? 1;
+    let { hours } = usage(c);
+    const { duty } = usage(c);
     let name = p.name;
     if (c.type === 'inverter' || c.type === 'inverter-charger') {
       const draw = (p.ratedW ?? 0) / (voltage * INVERTER_EFFICIENCY);
@@ -544,6 +603,8 @@ export function analyseAsDrawn(project: Project): Analysis {
     const { supply, ret } = traceDc(c, posPort, negPort);
     const supplyVoltage = c.type === 'dcdc' ? (p.inputVoltage ?? voltage) : voltage;
     const intermittent = c.type === 'starter';
+    // Cranking lasts seconds: it sizes the cables but is not part of the daily energy budget.
+    if (intermittent) hours = 0;
     const load: LoadCircuit = {
       loadId: c.id,
       ref: c.ref,
@@ -676,8 +737,8 @@ export function analyseAsDrawn(project: Project): Analysis {
       currentA,
       watts,
       hoursPerDay: hours,
-      dutyCycle: p.dutyCycle ?? 1,
-      dailyWh: watts * hours * (p.dutyCycle ?? 1),
+      dutyCycle: Math.min(1, Math.max(0, p.dutyCycle ?? 1)),
+      dailyWh: watts * hours * Math.min(1, Math.max(0, p.dutyCycle ?? 1)),
       critical: p.critical ?? false,
       category: p.category ?? 'other',
       supplyPath: supply?.hops,
@@ -762,10 +823,10 @@ export function analyseAsDrawn(project: Project): Analysis {
     if (c.type === 'charger') {
       const dcV = p.voltage ?? 12;
       const inputW = ((p.ratedA ?? 0) * dcV) / CHARGER_EFFICIENCY;
-      loads.push(makeAcLoad(c, inputW / 230, inputW, p.hoursPerDay ?? 0, `${p.name} (AC input)`, ['inL', 'inN', 'inPE']));
+      loads.push(makeAcLoad(c, inputW / 230, inputW, usage(c).hours, `${p.name} (AC input)`, ['inL', 'inN', 'inPE']));
     } else {
       const lc = loadCurrent(c);
-      loads.push(makeAcLoad(c, lc.currentA, lc.watts, p.hoursPerDay ?? 0, p.name, ['L', 'N', 'PE']));
+      loads.push(makeAcLoad(c, lc.currentA, lc.watts, usage(c).hours, p.name, ['L', 'N', 'PE']));
     }
   }
   // Pass-through devices: their AC input carries whatever they feed downstream.
@@ -789,6 +850,24 @@ export function analyseAsDrawn(project: Project): Analysis {
   const chargeIntoBank = new Map<string, number>();
   /** Charge current from regulated chargers only (alternators are limited by battery acceptance). */
   const chargerIntoBank = new Map<string, number>();
+  /** Every source that can charge a bank, for the summary and the daily balance. */
+  const chargeSourcesOfBank = new Map<string, ChargeContribution[]>();
+  const creditCharge = (bankId: string, c: Component, amps: number, viaRelay: boolean) => {
+    chargeIntoBank.set(bankId, (chargeIntoBank.get(bankId) ?? 0) + amps);
+    if (c.type !== 'alternator') chargerIntoBank.set(bankId, (chargerIntoBank.get(bankId) ?? 0) + amps);
+    const raw = c.params.hoursPerDay;
+    const list = chargeSourcesOfBank.get(bankId) ?? [];
+    list.push({
+      sourceId: c.id,
+      ref: c.ref,
+      name: c.params.name,
+      type: c.type,
+      amps,
+      hoursPerDay: raw === undefined ? undefined : usage(c).hours,
+      viaRelay,
+    });
+    chargeSourcesOfBank.set(bankId, list);
+  };
   // While charging, split charge relays are closed: a second network models that state.
   const relays = comps.filter((c) => c.type === 'split-charge-relay');
   const relayIds = new Set(relays.map((r) => r.id));
@@ -807,8 +886,7 @@ export function analyseAsDrawn(project: Project): Analysis {
     if (sup) {
       const bat = byId.get(splitKey(sup.target).component)!;
       const bankId = bat.params.bankId ?? bat.id;
-      chargeIntoBank.set(bankId, (chargeIntoBank.get(bankId) ?? 0) + amps);
-      if (c.type !== 'alternator') chargerIntoBank.set(bankId, (chargerIntoBank.get(bankId) ?? 0) + amps);
+      creditCharge(bankId, c, amps, false);
       // The cable between a charge source and the battery needs its own protection at the battery end.
       const prot = protectionOnPath(net, sup.hops);
       if (prot.length === 0 && c.type !== 'inverter-charger') {
@@ -870,8 +948,7 @@ export function analyseAsDrawn(project: Project): Analysis {
         }
         if (!allowed) continue;
         reached.add(bankId);
-        chargeIntoBank.set(bankId, (chargeIntoBank.get(bankId) ?? 0) + limit);
-        if (c.type !== 'alternator') chargerIntoBank.set(bankId, (chargerIntoBank.get(bankId) ?? 0) + limit);
+        creditCharge(bankId, c, limit, true);
         setMax(path.hops, limit);
         setMax(trace(net, portKey(c.id, 'neg'), (_k, comp, port) => comp.id === other.id && port.id === 'neg')?.hops, limit);
         assignProtection(chargeNet, path.hops, protectionOnCable);
@@ -1526,8 +1603,12 @@ export function analyseAsDrawn(project: Project): Analysis {
         capacityAh: capacity,
         usableAh: 0,
         dailyAh: 0,
+        averageLoadA: 0,
         peakLoadA: 0,
         autonomyDays: 0,
+        peakRuntimeHours: Infinity,
+        chargeSources: chargeSourcesOfBank.get(id) ?? [],
+        chargeHoursMissing: false,
         chargeCurrentA: chargeIntoBank.get(id) ?? 0,
         chargerCurrentA: chargerIntoBank.get(id) ?? 0,
         chargeRateC: 0,
@@ -1554,12 +1635,34 @@ export function analyseAsDrawn(project: Project): Analysis {
     const dod = rb.dodByChemistry[bank.chemistry as keyof typeof rb.dodByChemistry] ?? 0.5;
     bank.usableAh = bank.capacityAh * dod;
     bank.autonomyDays = bank.dailyAh > 0 ? bank.usableAh / bank.dailyAh : Infinity;
+    bank.averageLoadA = bank.dailyAh / 24;
+    bank.peakRuntimeHours = bank.peakLoadA > 0 ? bank.usableAh / bank.peakLoadA : Infinity;
     bank.chargeRateC = bank.capacityAh > 0 ? bank.chargerCurrentA / bank.capacityAh : 0;
+    const timed = bank.chargeSources.filter((x) => x.hoursPerDay !== undefined);
+    bank.chargeHoursMissing = timed.length < bank.chargeSources.length;
+    bank.chargeAhPerDay = timed.length ? timed.reduce((sum, x) => sum + x.amps * (x.hoursPerDay ?? 0), 0) : undefined;
     if (bank.dailyAh > 0 && bank.autonomyDays < rb.autonomyDays) {
+      const hoursLeft = bank.autonomyDays * 24;
+      const lasts = hoursLeft < 48 ? `${hoursLeft.toFixed(1)} h` : `${bank.autonomyDays.toFixed(1)} days`;
+      const covered = bank.chargeAhPerDay !== undefined && bank.chargeAhPerDay >= bank.dailyAh;
+      let charging: string;
+      if (bank.chargeCurrentA === 0) {
+        charging = 'No charging source reaches this bank.';
+      } else if (bank.chargeAhPerDay === undefined) {
+        charging =
+          `Charging sources can deliver ${bank.chargeCurrentA.toFixed(0)} A, ${bank.chargeCurrentA >= bank.peakLoadA ? 'more' : 'less'} than the ${bank.peakLoadA.toFixed(0)} A peak load, ` +
+          'so the bank holds up while they run. To credit that in the daily balance, enter running hours per day on the charging sources.';
+      } else if (covered) {
+        charging = `Charging returns up to ${bank.chargeAhPerDay.toFixed(0)} Ah/day, more than the loads take, so the bank is sustained as long as the sources run for the hours entered.`;
+      } else {
+        charging = `Charging returns only ${bank.chargeAhPerDay.toFixed(0)} Ah/day${bank.chargeHoursMissing ? ' from the sources with running hours entered' : ''}, less than the loads take.`;
+      }
       checks.push({
         id: `bank-autonomy-${bank.bankId}`,
-        severity: 'warning',
-        message: `${bank.name}: ${bank.dailyAh.toFixed(0)} Ah/day against ${bank.usableAh.toFixed(0)} Ah usable gives ${bank.autonomyDays.toFixed(1)} days, below the ${rb.autonomyDays} day target.`,
+        severity: covered ? 'info' : 'warning',
+        message:
+          `${bank.name}: loads take ${bank.dailyAh.toFixed(0)} Ah/day (average ${bank.averageLoadA.toFixed(1)} A, peak ${bank.peakLoadA.toFixed(0)} A). ` +
+          `With no charging the ${bank.usableAh.toFixed(0)} Ah usable lasts ${lasts}, below the ${rb.autonomyDays} day target. ${charging}`,
         componentIds: bank.batteryIds,
         cableIds: [],
         standard: 'BMEA',

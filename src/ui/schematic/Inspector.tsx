@@ -1,8 +1,10 @@
+import { Fragment } from 'react';
 import type { Analysis, CableResult, CheckResult } from '../../calc/analysis';
 import { CONDUCTOR_COLOURS, CSA_SIZES } from '../../data/cableTables';
 import { CATALOGUE, CLB_LIMITS, clbBlock, isAcLoad, isDcLoad, jumpedGroups, portsOf } from '../../model/catalogue';
 import type { Cable, Component, ComponentParams, PanelCircuit } from '../../model/types';
 import { useProject } from '../../store/project';
+import { bankConsumers, bankFigures } from '../bankSummary';
 import { FIELDS, type FieldSpec } from './fields';
 
 interface Props {
@@ -33,7 +35,7 @@ function Field({ spec, value, onChange }: { spec: FieldSpec; value: unknown; onC
   let control;
   switch (spec.type) {
     case 'number':
-      control = <input id={id} type="number" step={spec.step ?? 1} value={value === undefined || value === null ? '' : String(value)} onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))} />;
+      control = <input id={id} type="number" step={spec.step ?? 1} min={spec.min} max={spec.max} value={value === undefined || value === null ? '' : String(value)} onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))} />;
       break;
     case 'select':
       control = (
@@ -102,6 +104,7 @@ function ComponentInspector({ component, analysis }: { component: Component; ana
   const addTerminalFuse = useProject((s) => s.addTerminalFuse);
   const rotateSelection = useProject((s) => s.rotateSelection);
   const commit = useProject((s) => s.commit);
+  const rulebook = useProject((s) => s.project.rulebook);
   const def = CATALOGUE[component.type];
   const p = component.params;
   const set = (patch: Partial<ComponentParams>) => updateComponent(component.id, patch);
@@ -192,12 +195,37 @@ function ComponentInspector({ component, analysis }: { component: Component; ana
         <section className="result-block">
           <h4>Bank {bank.name}</h4>
           <dl>
-            <dt>Capacity</dt><dd>{fmt(bank.capacityAh, 0)} Ah ({fmt(bank.usableAh, 0)} Ah usable)</dd>
-            <dt>Daily consumption</dt><dd>{fmt(bank.dailyAh, 0)} Ah</dd>
-            <dt>Autonomy</dt><dd>{fmt(bank.autonomyDays)} days</dd>
-            <dt>Peak load</dt><dd>{fmt(bank.peakLoadA, 0)} A</dd>
-            <dt>Charge sources</dt><dd>{fmt(bank.chargeCurrentA, 0)} A ({fmt(bank.chargeRateC * 100, 0)} % of C)</dd>
+            {bankFigures(bank, rulebook.autonomyDays).map((f) => (
+              <Fragment key={f.label}><dt>{f.label}</dt><dd className={f.bad ? 'bad' : undefined}>{f.value}</dd></Fragment>
+            ))}
           </dl>
+          {bank.loads.length ? (
+            <>
+              <h4 className="sub">Where the daily consumption comes from</h4>
+              <ul className="consumers">
+                {bankConsumers(bank).slice(0, 8).map((c) => (
+                  <li key={c.loadId + c.label}>
+                    <span>{c.label}<small>{c.detail}</small></span>
+                    <b>{fmt(c.ah)} Ah</b>
+                  </li>
+                ))}
+              </ul>
+              {bank.loads.length > 8 ? <small>The Loads &amp; banks tab lists all {bank.loads.length}.</small> : null}
+            </>
+          ) : null}
+          {bank.chargeSources.length ? (
+            <>
+              <h4 className="sub">Charging sources</h4>
+              <ul className="consumers">
+                {bank.chargeSources.map((c) => (
+                  <li key={c.sourceId}>
+                    <span>{c.ref} {c.name}<small>{c.viaRelay ? 'through a split charge relay' : 'direct'}{c.hoursPerDay !== undefined ? `, ${fmt(c.hoursPerDay)} h/day` : ', no hours entered'}</small></span>
+                    <b>{fmt(c.amps, 0)} A</b>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
         </section>
       ) : null}
       {src ? (

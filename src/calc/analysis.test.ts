@@ -1143,3 +1143,91 @@ describe('sizing for every switch position', () => {
     expect(a.checks.filter((c) => c.severity === 'error').map((c) => c.message)).toEqual([]);
   });
 });
+
+describe('bank energy budget and charging balance', () => {
+  function rib(opts: { loadParams?: Record<string, unknown>; alternator?: Record<string, unknown> | false; starter?: Record<string, unknown> } = {}) {
+    const p = newProject('t', {}, 'workboat');
+    const add = (type: Parameters<typeof makeComponent>[1], params: Record<string, unknown> = {}) => {
+      const c = makeComponent(p, type, 0, 0, params);
+      p.components.push(c);
+      return c;
+    };
+    const w = (a: { id: string }, ap: string, b: { id: string }, bp: string) =>
+      p.cables.push(makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: 1 }));
+    const bat = add('battery', { voltage: 12, capacityAh: 75, chemistry: 'agm', name: 'Port' });
+    const fuse = add('fuse', { rating: 40 });
+    const load = add('dc-load', { amps: 30, voltage: 12, hoursPerDay: 4, dutyCycle: 1, ...opts.loadParams });
+    w(bat, 'pos', fuse, 'in');
+    w(fuse, 'out', load, 'pos');
+    w(load, 'neg', bat, 'neg');
+    const starter = add('starter', { amps: 600, voltage: 12, ...opts.starter });
+    w(bat, 'pos', starter, 'pos');
+    w(starter, 'neg', bat, 'neg');
+    if (opts.alternator !== false) {
+      const alt = add('alternator', { voltage: 12, ratedA: 75, ...opts.alternator });
+      w(alt, 'pos', bat, 'pos');
+      w(alt, 'neg', bat, 'neg');
+    }
+    const a = analyse(p);
+    return { a, bank: a.banks[0], load, starter };
+  }
+
+  it('never reports more daily consumption than the peak load could draw in 24 hours', () => {
+    for (const loadParams of [{}, { hoursPerDay: 51 }, { dutyCycle: 40 }, { hoursPerDay: 24, dutyCycle: 100 }]) {
+      const { bank } = rib({ loadParams, starter: { hoursPerDay: 2 } });
+      expect(bank.peakLoadA).toBeCloseTo(30);
+      expect(bank.dailyAh).toBeLessThanOrEqual(bank.peakLoadA * 24 + 1e-6);
+    }
+  });
+
+  it('leaves cranking out of the daily budget even if a starter carries running hours', () => {
+    const { bank, starter } = rib({ starter: { hoursPerDay: 2 } });
+    expect(bank.dailyAh).toBeCloseTo(120);
+    expect(bank.averageLoadA).toBeCloseTo(5);
+    expect(bank.loads.find((l) => l.loadId === starter.id)!.dailyWh).toBe(0);
+  });
+
+  it('flags hours over 24 and a duty cycle typed as a percentage, and caps them', () => {
+    const { a, bank, load } = rib({ loadParams: { hoursPerDay: 51, dutyCycle: 40 } });
+    expect(bank.dailyAh).toBeCloseTo(720);
+    expect(a.checks.filter((c) => c.id === `usage-hours-${load.id}`)).toHaveLength(1);
+    expect(a.checks.filter((c) => c.id === `usage-duty-${load.id}`)).toHaveLength(1);
+  });
+
+  it('reports charging and its surplus over the peak load from the same figure', () => {
+    const { bank } = rib();
+    expect(bank.chargeCurrentA).toBe(75);
+    expect(bank.chargeSources).toHaveLength(1);
+    expect(bank.chargeSources[0].amps).toBe(75);
+    expect(bank.chargeCurrentA - bank.peakLoadA).toBeCloseTo(45);
+    // An alternator is not a regulated charger, so the charge-rate check does not apply to it.
+    expect(bank.chargerCurrentA).toBe(0);
+    expect(bank.peakRuntimeHours).toBeCloseTo(bank.usableAh / 30);
+  });
+
+  it('warns on autonomy but says the charging exceeds the load when no running hours are entered', () => {
+    const { a, bank } = rib();
+    const f = a.checks.find((c) => c.id === `bank-autonomy-${bank.bankId}`)!;
+    expect(f.severity).toBe('warning');
+    expect(f.message).toContain('With no charging');
+    expect(f.message).toContain('75 A, more than the 30 A peak load');
+    expect(bank.chargeAhPerDay).toBeUndefined();
+    expect(bank.chargeHoursMissing).toBe(true);
+  });
+
+  it('credits charging in the daily balance once running hours are entered', () => {
+    const { a, bank } = rib({ alternator: { hoursPerDay: 4 } });
+    expect(bank.chargeAhPerDay).toBeCloseTo(300);
+    expect(bank.chargeHoursMissing).toBe(false);
+    const f = a.checks.find((c) => c.id === `bank-autonomy-${bank.bankId}`)!;
+    expect(f.severity).toBe('info');
+    const short = rib({ alternator: { hoursPerDay: 1 } });
+    expect(short.a.checks.find((c) => c.id === `bank-autonomy-${short.bank.bankId}`)!.severity).toBe('warning');
+  });
+
+  it('says so when nothing charges the bank', () => {
+    const { a, bank } = rib({ alternator: false });
+    expect(bank.chargeCurrentA).toBe(0);
+    expect(a.checks.find((c) => c.id === `bank-autonomy-${bank.bankId}`)!.message).toContain('No charging source');
+  });
+});

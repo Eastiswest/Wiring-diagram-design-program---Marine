@@ -1,5 +1,6 @@
 import type { Analysis, LoadCircuit } from '../../calc/analysis';
 import { useProject } from '../../store/project';
+import { bankFigures } from '../bankSummary';
 
 function fmt(n: number | undefined, d = 1): string {
   if (n === undefined || Number.isNaN(n)) return '-';
@@ -46,18 +47,21 @@ export function LoadsView({ analysis }: { analysis: Analysis }) {
   return (
     <div className="page">
       <h2>Load analysis</h2>
-      <p className="muted">Daily energy budget per battery bank, with usable capacity from the depth of discharge in the rulebook, and connected load per AC source. Click a row to find it on the schematic.</p>
+      <p className="muted">Daily energy budget per battery bank, with usable capacity from the depth of discharge in the rulebook, and connected load per AC source. Daily consumption is each load's current × hours per day × duty cycle; starter cranking is left out. Click a row to find it on the schematic.</p>
       {analysis.banks.map((b) => (
         <section key={b.bankId} className="card">
           <h3>{b.name} <span className="muted">({b.voltage} V {b.chemistry.toUpperCase()}, bank id {b.bankId})</span></h3>
           <div className="stats">
-            <div><span className="stat-label">Capacity</span><span className="stat-value">{fmt(b.capacityAh, 0)} Ah</span></div>
-            <div><span className="stat-label">Usable ({fmt((rb.dodByChemistry[b.chemistry as keyof typeof rb.dodByChemistry] ?? 0.5) * 100, 0)} % DoD)</span><span className="stat-value">{fmt(b.usableAh, 0)} Ah</span></div>
-            <div><span className="stat-label">Daily consumption</span><span className="stat-value">{fmt(b.dailyAh, 0)} Ah</span></div>
-            <div><span className="stat-label">Autonomy</span><span className={`stat-value${b.autonomyDays < rb.autonomyDays ? ' bad' : ''}`}>{fmt(b.autonomyDays)} days</span></div>
-            <div><span className="stat-label">Peak load</span><span className="stat-value">{fmt(b.peakLoadA, 0)} A</span></div>
-            <div><span className="stat-label">Charging</span><span className="stat-value">{fmt(b.chargeCurrentA, 0)} A ({fmt(b.chargeRateC * 100, 0)} % C)</span></div>
+            {bankFigures(b, rb.autonomyDays).map((f) => (
+              <div key={f.label}><span className="stat-label">{f.label}</span><span className={`stat-value${f.bad ? ' bad' : ''}`}>{f.value}</span></div>
+            ))}
           </div>
+          {b.chargeSources.length ? (
+            <p className="muted">
+              Charging: {b.chargeSources.map((c) => `${c.ref} ${c.name} ${fmt(c.amps, 0)} A${c.viaRelay ? ' via split charge relay' : ''}${c.hoursPerDay !== undefined ? ` for ${fmt(c.hoursPerDay)} h/day` : ' (no running hours entered)'}`).join('; ')}.
+              Charge figures are what the sources can deliver; a battery only accepts what it needs.
+            </p>
+          ) : null}
           {b.loads.length ? <LoadTable loads={b.loads} voltage={b.voltage} /> : <p className="muted">No loads connected to this bank.</p>}
         </section>
       ))}

@@ -6,6 +6,8 @@ export interface FieldSpec {
   type: 'number' | 'text' | 'select' | 'checkbox' | 'textarea';
   options?: { value: string | number; label: string }[];
   step?: number;
+  min?: number;
+  max?: number;
   unit?: string;
   hint?: string;
 }
@@ -18,6 +20,8 @@ const voltage: FieldSpec = {
   options: [12, 24, 36, 48].map((v) => ({ value: v, label: `${v} V` })),
 };
 const ratedA: FieldSpec = { key: 'ratedA', label: 'Rated current', type: 'number', unit: 'A' };
+/** Running time of a charging source, for the daily balance of the bank it charges. */
+const runHours = (hint: string): FieldSpec => ({ key: 'hoursPerDay', label: 'Running hours per day', type: 'number', unit: 'h', step: 0.5, min: 0, max: 24, hint: `${hint} Leave blank to keep it out of the daily balance.` });
 const ratedW: FieldSpec = { key: 'ratedW', label: 'Rated power', type: 'number', unit: 'W' };
 const protection: FieldSpec[] = [
   { key: 'rating', label: 'Rating', type: 'number', unit: 'A' },
@@ -32,8 +36,8 @@ const protection: FieldSpec[] = [
 const loadCommon: FieldSpec[] = [
   { key: 'watts', label: 'Power', type: 'number', unit: 'W', hint: 'Leave amps at 0 to use watts.' },
   { key: 'amps', label: 'Current (overrides watts)', type: 'number', unit: 'A', step: 0.1 },
-  { key: 'hoursPerDay', label: 'Hours per day', type: 'number', unit: 'h', step: 0.1 },
-  { key: 'dutyCycle', label: 'Duty cycle', type: 'number', step: 0.05, hint: '1 = runs continuously while on; 0.4 = compressor style cycling.' },
+  { key: 'hoursPerDay', label: 'Hours per day', type: 'number', unit: 'h', step: 0.1, min: 0, max: 24 },
+  { key: 'dutyCycle', label: 'Duty cycle', type: 'number', step: 0.05, min: 0, max: 1, hint: 'A fraction, not a percentage: 1 = runs continuously while on; 0.4 = compressor style cycling.' },
   {
     key: 'category',
     label: 'Category',
@@ -62,13 +66,14 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
     { key: 'maxDischargeA', label: 'Max continuous discharge', type: 'number', unit: 'A' },
     { key: 'shortCircuitA', label: 'Short-circuit current', type: 'number', unit: 'A', hint: 'From the battery datasheet; used to check the main fuse AIC.' },
   ],
-  alternator: [voltage, ratedA],
+  alternator: [voltage, ratedA, runHours('Engine hours in a typical day.')],
   'solar-array': [ratedW, { key: 'voltage', label: 'Open-circuit voltage', type: 'number', unit: 'V' }, { key: 'ratedA', label: 'Short-circuit current', type: 'number', unit: 'A', step: 0.1 }],
-  mppt: [voltage, { ...ratedA, label: 'Rated charge current' }],
+  mppt: [voltage, { ...ratedA, label: 'Rated charge current' }, runHours('Equivalent hours at full output: about 1 in a UK winter, 3 to 4 in summer.')],
   dcdc: [
     { key: 'inputVoltage', label: 'Input voltage', type: 'select', unit: 'V', options: [12, 24, 48].map((v) => ({ value: v, label: `${v} V` })) },
     { ...voltage, label: 'Output voltage' },
     { ...ratedA, label: 'Rated output current' },
+    runHours('Hours a day its input source is charging, usually the engine hours.'),
     { key: 'isolated', label: 'Galvanically isolated (separate input and output negatives)', type: 'checkbox', hint: 'Untick for a non-isolated unit whose negatives are common internally. The tool then treats IN- and OUT- as one terminal.' },
   ],
   'split-charge-relay': [
@@ -77,9 +82,9 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
     { key: 'relayType', label: 'Operation', type: 'select', options: [{ value: 'vsr', label: 'Voltage sensitive (VSR)' }, { value: 'ignition', label: 'Ignition / D+ switched' }] },
     { key: 'dualSense', label: 'Dual sensing (charges either way)', type: 'checkbox', hint: 'Untick if it only closes when side A is being charged.' },
   ],
-  charger: [voltage, { ...ratedA, label: 'Charge current' }],
+  charger: [voltage, { ...ratedA, label: 'Charge current' }, runHours('Hours a day on shore power or generator.')],
   inverter: [voltage, { ...ratedW, label: 'Continuous output' }, neLink],
-  'inverter-charger': [voltage, { ...ratedW, label: 'Continuous inverter output' }, { key: 'chargerA', label: 'Charger current', type: 'number', unit: 'A' }, neLink],
+  'inverter-charger': [voltage, { ...ratedW, label: 'Continuous inverter output' }, { key: 'chargerA', label: 'Charger current', type: 'number', unit: 'A' }, runHours('Hours a day charging from shore power or generator.'), neLink],
   'battery-switch': [ratedA, { key: 'closed', label: 'Closed (on) for calculations', type: 'checkbox' }],
   'control-switch': [ratedA, { key: 'closed', label: 'Closed (on) for calculations', type: 'checkbox' }],
   'remote-isolator': [
@@ -142,15 +147,15 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
   'ac-breaker-2p': [{ key: 'rating', label: 'Rating', type: 'number', unit: 'A' }],
   'transfer-switch': [ratedA],
   'ac-panel': [],
-  'ac-load': [{ key: 'watts', label: 'Power', type: 'number', unit: 'W' }, { key: 'powerFactor', label: 'Power factor', type: 'number', step: 0.05 }, { key: 'hoursPerDay', label: 'Hours per day', type: 'number', unit: 'h', step: 0.1 }, loadCommon[4]],
-  'ac-socket': [{ key: 'watts', label: 'Assumed load', type: 'number', unit: 'W' }, { key: 'hoursPerDay', label: 'Hours per day', type: 'number', unit: 'h', step: 0.1 }],
+  'ac-load': [{ key: 'watts', label: 'Power', type: 'number', unit: 'W' }, { key: 'powerFactor', label: 'Power factor', type: 'number', step: 0.05 }, { key: 'hoursPerDay', label: 'Hours per day', type: 'number', unit: 'h', step: 0.1, min: 0, max: 24 }, loadCommon[4]],
+  'ac-socket': [{ key: 'watts', label: 'Assumed load', type: 'number', unit: 'W' }, { key: 'hoursPerDay', label: 'Hours per day', type: 'number', unit: 'h', step: 0.1, min: 0, max: 24 }],
   'earth-plate': [],
   'bonding-bus': [{ key: 'portCount', label: 'Studs', type: 'number' }],
   anode: [],
   'underwater-metal': [],
   'n2k-backbone': [{ key: 'portCount', label: 'Drop connectors', type: 'number' }],
   'n2k-device': [{ key: 'amps', label: 'Network load', type: 'number', unit: 'A', step: 0.05, hint: 'LEN x 50 mA' }],
-  'n2k-power': [voltage, { key: 'amps', label: 'Supply current', type: 'number', unit: 'A', step: 0.1 }, { key: 'hoursPerDay', label: 'Hours per day', type: 'number', unit: 'h' }],
+  'n2k-power': [voltage, { key: 'amps', label: 'Supply current', type: 'number', unit: 'A', step: 0.1 }, { key: 'hoursPerDay', label: 'Hours per day', type: 'number', unit: 'h', min: 0, max: 24 }],
   'terminal-block': [{ key: 'netKind', label: 'Network', type: 'select', options: netKindOptions }, { key: 'portCount', label: 'Terminals', type: 'number' }],
   junction: [],
 };
