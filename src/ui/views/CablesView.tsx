@@ -22,7 +22,7 @@ export function CablesView({ analysis }: { analysis: Analysis }) {
   return (
     <div className="page">
       <h2>Cable schedule</h2>
-      <p className="muted">Every cable with its calculated current, protection and size. Edit length, size and colour directly. Sizes marked auto are recalculated whenever the design changes. Click a tag to find the cable on the schematic.</p>
+      <p className="muted">Every cable with its calculated current, protection and size. Edit length, size and colour directly. Sizes marked auto are recalculated whenever the design changes, and cover every position of the battery selectors and emergency links, not only the one drawn († = another switch position governs). Click a tag to find the cable on the schematic.</p>
       <div className="toolbar-row">
         <input placeholder="Filter by tag, component or network" value={filter} onChange={(e) => setFilter(e.target.value)} />
         <span className="muted">{rows.length} cables · {[...totalLength.entries()].sort((a, b) => Number(a[0]) - Number(b[0])).map(([csa, len]) => `${csa} mm²: ${len.toFixed(1)} m`).join(' · ')}</span>
@@ -46,7 +46,7 @@ export function CablesView({ analysis }: { analysis: Analysis }) {
                 <td className="num">{fmt(r.loadCurrentA)}</td>
                 <td className="num">{r.chargeCurrentA ? fmt(r.chargeCurrentA) : r.crankCurrentA ? `${fmt(r.crankCurrentA, 0)} crank` : '-'}</td>
                 <td>{r.protectedBy ? `${r.protectedBy.ref} ${r.protectedBy.rating} A` : <span className="muted">none</span>}</td>
-                <td className="num">{fmt(r.requiredA)}</td>
+                <td className="num" title={r.worst ? `Worst case with ${r.worst.label}` : undefined}>{fmt(Math.max(r.requiredA, r.worst?.requiredA ?? 0))}{r.worst ? ' †' : ''}</td>
                 <td>
                   <select className="cell" value={cable.params.csa === undefined ? 'auto' : String(cable.params.csa)} onChange={(e) => updateCable(r.cableId, { csa: e.target.value === 'auto' ? undefined : Number(e.target.value) })}>
                     <option value="auto">auto{r.autoCsa ? ` ${r.autoCsa}` : ''}</option>

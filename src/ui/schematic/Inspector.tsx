@@ -292,6 +292,14 @@ function CableInspector({ cable, result, analysis }: { cable: Cable; result?: Ca
             {result.crankCurrentA ? <><dt>Cranking current</dt><dd>{fmt(result.crankCurrentA, 0)} A (momentary, sized on drop)</dd></> : null}
             <dt>Protected by</dt><dd>{result.protectedBy ? `${result.protectedBy.ref} ${result.protectedBy.rating} A` : 'none'}</dd>
             <dt>Must carry</dt><dd>{fmt(result.requiredA)} A</dd>
+            {result.worst ? (
+              <>
+                <dt>Worst case</dt>
+                <dd>
+                  {fmt(result.worst.requiredA)} A{result.worst.crankCurrentA ? `, ${fmt(result.worst.crankCurrentA, 0)} A cranking` : ''} with {result.worst.label}. Sized for this.
+                </dd>
+              </>
+            ) : null}
             <dt>Size</dt><dd>{result.csa ? `${result.csa} mm² ${result.manual ? '(fixed)' : '(auto)'}` : '-'}</dd>
             <dt>Derating</dt><dd>× {fmt(result.deratingFactor, 2)}</dd>
             <dt>Capacity</dt><dd>{fmt(result.ampacityA, 0)} A ({fmt(result.utilisationPct, 0)} % used)</dd>

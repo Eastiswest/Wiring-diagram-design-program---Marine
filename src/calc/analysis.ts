@@ -98,6 +98,8 @@ export interface CableResult {
   stud?: boolean;
   /** Set when the cable is on a circuit that is not complete: why its current, and so its size, is provisional */
   provisional?: string;
+  /** Set when another switch position loads this cable harder than the drawing as it stands, and so governs its size */
+  worst?: { label: string; loadCurrentA: number; chargeCurrentA: number; crankCurrentA: number; requiredA: number; protectedBy?: ProtectionOnPath };
   issues: string[];
 }
 
@@ -233,7 +235,88 @@ function assignProtection(net: Network, hops: Hop[], out: Map<string, Protection
   }
 }
 
+/** Findings from another switch position that are worth reporting alongside the drawing as it stands. */
+const WORST_CASE_FINDINGS = ['cable-overload-', 'cable-underprotected-', 'vd-', 'unprotected-', 'prot-under-', 'voltage-mismatch-'];
+
+/**
+ * The other ways the boat can be switched, one change at a time:
+ * each battery selector in its other position, and each open battery switch or
+ * isolator (an emergency parallel link) closed with one of the normally closed ones
+ * opened, which is how a link is used when a battery is flat or isolated.
+ */
+function switchingVariants(project: Project): { label: string; project: Project }[] {
+  const wired = (id: string, port: string) => project.cables.some((w) => (w.from.component === id && w.from.port === port) || (w.to.component === id && w.to.port === port));
+  const withParams = (changes: Map<string, Partial<Component['params']>>): Project => ({
+    ...project,
+    components: project.components.map((c) => (changes.has(c.id) ? { ...c, params: { ...c.params, ...changes.get(c.id) } } : c)),
+  });
+  const variants: { label: string; project: Project }[] = [];
+  const name = (c: Component) => `${c.ref} ${c.params.name}`;
+  for (const sel of project.components.filter((c) => isSelector(c.type))) {
+    const current = sel.params.position ?? (sel.type === 'battery-selector' ? 'both' : '1');
+    for (const position of ['1', '2'] as const) {
+      if (position === current || !wired(sel.id, `in${position}`) || !wired(sel.id, 'out')) continue;
+      variants.push({ label: `${name(sel)} in position ${position}`, project: withParams(new Map([[sel.id, { position }]])) });
+    }
+  }
+  const mainSwitches = project.components.filter((c) => c.type === 'battery-switch' || c.type === 'remote-isolator');
+  const links = mainSwitches.filter((c) => c.params.closed === false && wired(c.id, 'in') && wired(c.id, 'out'));
+  const closed = mainSwitches.filter((c) => c.params.closed !== false && wired(c.id, 'in') && wired(c.id, 'out'));
+  for (const link of links) {
+    for (const other of closed) {
+      variants.push({
+        label: `${name(link)} closed and ${name(other)} open`,
+        project: withParams(new Map<string, Partial<Component['params']>>([[link.id, { closed: true }], [other.id, { closed: false }]])),
+      });
+    }
+  }
+  return variants.slice(0, 24);
+}
+
+/**
+ * Analyse the design as drawn, then make sure every cable is also large enough
+ * for the other switch positions: a cable on a selector's unselected input, or
+ * on an emergency link that is normally open, carries nothing as drawn.
+ */
 export function analyse(project: Project): Analysis {
+  const base = analyseAsDrawn(project);
+  const variants = switchingVariants(project);
+  if (!variants.length) return base;
+  const rb = project.rulebook;
+  const cableById = new Map(project.cables.map((w) => [w.id, w]));
+  const known = new Set(base.checks.map((c) => c.id));
+  for (const variant of variants) {
+    const alt = analyseAsDrawn(variant.project);
+    const altCables = new Map(alt.cables.map((c) => [c.cableId, c]));
+    for (const r of base.cables) {
+      const v = altCables.get(r.cableId);
+      const cable = cableById.get(r.cableId);
+      if (!v || !cable) continue;
+      const worstSoFar = r.worst ?? r;
+      const larger = !r.manual && (v.csa ?? 0) > (r.csa ?? 0);
+      if (larger || v.requiredA > worstSoFar.requiredA + 1e-9 || v.crankCurrentA > worstSoFar.crankCurrentA + 1e-9) {
+        r.worst = { label: variant.label, loadCurrentA: v.loadCurrentA, chargeCurrentA: v.chargeCurrentA, crankCurrentA: v.crankCurrentA, requiredA: v.requiredA, protectedBy: v.protectedBy };
+      }
+      if (larger && v.csa) {
+        r.csa = r.autoCsa = v.csa;
+        r.ampacityA = deratedAmpacity(v.csa, cable, rb);
+        r.vdVolts = r.designCurrentA * cableResistance(cable.params.lengthM, v.csa, rb);
+        r.utilisationPct = r.ampacityA > 0 ? (Math.max(r.designCurrentA, v.designCurrentA) / r.ampacityA) * 100 : undefined;
+      }
+    }
+    for (const c of alt.checks) {
+      if (known.has(c.id) || !WORST_CASE_FINDINGS.some((prefix) => c.id.startsWith(prefix))) continue;
+      known.add(c.id);
+      base.checks.push({ ...c, id: `${c.id}@${variant.label}`, message: `With ${variant.label}: ${c.message}` });
+    }
+  }
+  const order: Record<Severity, number> = { error: 0, warning: 1, info: 2 };
+  base.checks.sort((a, b) => order[a.severity] - order[b.severity]);
+  return base;
+}
+
+/** The analysis of the design in the switch positions drawn. */
+export function analyseAsDrawn(project: Project): Analysis {
   const net = buildNetwork(project);
   const rb = project.rulebook;
   const loads: LoadCircuit[] = [];

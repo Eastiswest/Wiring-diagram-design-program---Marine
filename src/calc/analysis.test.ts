@@ -1044,3 +1044,102 @@ describe('a stud fuse dropped on a battery terminal', () => {
     expect(useProject.getState().project.cables).toHaveLength(0);
   });
 });
+
+describe('sizing for every switch position', () => {
+  type C = ReturnType<typeof makeComponent>;
+  const mk = () => {
+    const p = newProject('t', {}, 'leisure');
+    const add = (type: Parameters<typeof makeComponent>[1], params: Parameters<typeof makeComponent>[4] = {}) => {
+      const c = makeComponent(p, type, 0, 0, params);
+      p.components.push(c);
+      return c;
+    };
+    const w = (a: C, ap: string, b: C, bp: string, len = 1) => {
+      const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
+      p.cables.push(c);
+      return c;
+    };
+    return { p, add, w };
+  };
+
+  /** The reported drawing: two house batteries, each fused, feeding inputs 1 and 2 of a selector whose COM feeds the loads. */
+  function selector(position: '1' | '2') {
+    const { p, add, w } = mk();
+    const b1 = add('battery', { name: 'House 1', voltage: 12, capacityAh: 75, chemistry: 'agm' });
+    const b2 = add('battery', { name: 'House 2', voltage: 12, capacityAh: 75, chemistry: 'agm' });
+    const f1 = add('fuse', { rating: 150 });
+    const f2 = add('fuse', { rating: 150 });
+    const sel = add('battery-selector-12', { name: 'House selector', position });
+    const load = add('dc-load', { name: 'Loads', amps: 60, voltage: 12, hoursPerDay: 1 });
+    w(b1, 'pos', f1, 'in', 0.1);
+    w(b2, 'pos', f2, 'in', 0.1);
+    const in1 = w(f1, 'out', sel, 'in1', 1);
+    const in2 = w(f2, 'out', sel, 'in2', 4);
+    w(sel, 'out', load, 'pos', 1);
+    w(load, 'neg', b1, 'neg', 1);
+    w(b1, 'neg', b2, 'neg', 1);
+    return { p, in1, in2 };
+  }
+
+  it('sizes the cable on the unselected input for the load it carries when selected', () => {
+    for (const position of ['1', '2'] as const) {
+      const { p, in1, in2 } = selector(position);
+      const a = analyse(p);
+      const r1 = a.cables.find((c) => c.cableId === in1.id)!;
+      const r2 = a.cables.find((c) => c.cableId === in2.id)!;
+      // Both carry 60 A behind a 150 A fuse whichever way the switch is drawn.
+      for (const r of [r1, r2]) {
+        expect(r.ampacityA!).toBeGreaterThanOrEqual(150);
+        expect(Math.max(r.requiredA, r.worst?.requiredA ?? 0)).toBe(150);
+      }
+      // The sizes do not depend on which position is drawn.
+      const other = analyse(selector(position === '1' ? '2' : '1').p);
+      expect(r1.csa).toBe(other.cables.find((c) => c.tag === r1.tag)!.csa);
+      expect(r2.csa).toBe(other.cables.find((c) => c.tag === r2.tag)!.csa);
+      // The idle one says which position governs it.
+      const idle = position === '1' ? r2 : r1;
+      expect(idle.loadCurrentA).toBe(0);
+      expect(idle.worst!.label).toContain(`in position ${position === '1' ? '2' : '1'}`);
+      expect(idle.worst!.loadCurrentA).toBe(60);
+    }
+  });
+
+  it('reports a fixed-size cable that is too small in the other position', () => {
+    const { p, in2 } = selector('1');
+    in2.params.csa = 1.5;
+    const a = analyse(p);
+    const finding = a.checks.find((c) => c.id.startsWith('cable-overload-') && c.cableIds.includes(in2.id))!;
+    expect(finding.severity).toBe('error');
+    expect(finding.message).toContain('With S1 House selector in position 2');
+  });
+
+  it('sizes an emergency parallel link for cranking from the other battery', () => {
+    const { p, add, w } = mk();
+    const b1 = add('battery', { name: 'Port start', voltage: 12, capacityAh: 75, chemistry: 'agm' });
+    const b2 = add('battery', { name: 'Stbd start', voltage: 12, capacityAh: 75, chemistry: 'agm' });
+    const s1 = add('battery-switch', { name: 'Port isolator' });
+    const s2 = add('battery-switch', { name: 'Stbd isolator' });
+    const link = add('battery-switch', { name: 'Emergency parallel', closed: false });
+    const m1 = add('starter', { name: 'Port starter', amps: 600 });
+    const m2 = add('starter', { name: 'Stbd starter', amps: 600 });
+    w(b1, 'pos', s1, 'in', 0.5);
+    w(s1, 'out', m1, 'pos', 2);
+    w(m1, 'neg', b1, 'neg', 2);
+    w(b2, 'pos', s2, 'in', 0.5);
+    w(s2, 'out', m2, 'pos', 2);
+    w(m2, 'neg', b2, 'neg', 2);
+    w(b1, 'neg', b2, 'neg', 1);
+    const linkA = w(s1, 'out', link, 'in', 1.5);
+    const linkB = w(link, 'out', s2, 'out', 1.5);
+    const a = analyse(p);
+    for (const cable of [linkA, linkB]) {
+      const r = a.cables.find((c) => c.cableId === cable.id)!;
+      // Nothing flows through the open link as drawn, but it must crank an engine when it is used.
+      expect(r.crankCurrentA).toBe(0);
+      expect(r.worst!.crankCurrentA).toBe(600);
+      expect(r.worst!.label).toContain('Emergency parallel closed');
+      expect(r.csa!).toBeGreaterThanOrEqual(25);
+    }
+    expect(a.checks.filter((c) => c.severity === 'error').map((c) => c.message)).toEqual([]);
+  });
+});
