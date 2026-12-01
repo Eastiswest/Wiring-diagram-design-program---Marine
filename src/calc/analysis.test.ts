@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { demoProject } from '../model/demo';
 import { makeCable, makeComponent, newProject } from '../model/project';
 import { analyse, sizeForCurrent } from './analysis';
+import { portsOf } from '../model/catalogue';
 import { ambientFactor, bundlingFactor } from '../data/cableTables';
 
 describe('cable tables', () => {
@@ -664,5 +665,106 @@ describe('1-2-OFF battery selector', () => {
     const found = analyse(rig('1').p).checks.filter((c) => c.standard === 'WB3');
     expect(found.some((c) => c.id.startsWith('wb3-start-backup'))).toBe(false);
     expect(found.some((c) => c.id.startsWith('wb3-start-parallel'))).toBe(false);
+  });
+});
+
+describe('Blue Sea ST CLB circuit breaker blocks', () => {
+  type C = ReturnType<typeof makeComponent>;
+  function bench(model: string, positions: number) {
+    const p = newProject('t', {}, 'leisure');
+    const bat = makeComponent(p, 'battery', 0, 0, { voltage: 12, capacityAh: 200, chemistry: 'agm', bankId: 'house' });
+    const main = makeComponent(p, 'fuse', 0, 0, { rating: 100 });
+    const sw = makeComponent(p, 'battery-switch', 0, 0, {});
+    const bus = makeComponent(p, 'busbar', 0, 0, { netKind: 'dc+', portCount: 12 });
+    const blk = makeComponent(p, 'clb-block', 0, 0, { model, circuits: Array.from({ length: positions }, (_, i) => ({ id: `c${i + 1}`, name: `Circuit ${i + 1}`, rating: 15 })) });
+    p.components.push(bat, main, sw, bus, blk);
+    const w = (a: C, ap: string, b: C, bp: string, len = 1) => p.cables.push(makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len }));
+    w(bat, 'pos', main, 'in', 0.1);
+    w(main, 'out', sw, 'in', 0.3);
+    w(sw, 'out', bus, 'p1', 0.5);
+    const load = (circuit: string, amps: number, neg?: [C, string]) => {
+      const l = makeComponent(p, 'dc-load', 0, 0, { name: `Load ${circuit}`, amps, voltage: 12, hoursPerDay: 1 });
+      p.components.push(l);
+      w(blk, `out_${circuit}`, l, 'pos', 2);
+      if (neg) w(l, 'neg', neg[0], neg[1], 2);
+      else w(l, 'neg', bat, 'neg', 2);
+      return l;
+    };
+    return { p, bat, bus, blk, w, load };
+  }
+  const problems = (p: ReturnType<typeof newProject>) => analyse(p).checks.filter((c) => c.severity !== 'info').map((c) => c.message);
+
+  it('5050: each circuit needs its own input unless inputs are linked', () => {
+    const { p, bus, blk, w, load } = bench('5050', 6);
+    w(bus, 'p2', blk, 'in_c1', 1);
+    const l1 = load('c1', 5);
+    const l2 = load('c2', 5);
+    let a = analyse(p);
+    expect(a.loads.find((l) => l.loadId === l1.id)!.bankId).toBe('house');
+    expect(a.loads.find((l) => l.loadId === l1.id)!.protection[0].rating).toBe(15);
+    // Position 2 has no supply of its own.
+    expect(a.loads.find((l) => l.loadId === l2.id)!.bankId).toBeUndefined();
+    expect(a.checks.some((c) => c.id.startsWith('clb-unfed-c2'))).toBe(true);
+    // Fit a jumper between inputs 1 and 2.
+    blk.params.circuits![0].linkNext = true;
+    a = analyse(p);
+    expect(a.loads.find((l) => l.loadId === l2.id)!.bankId).toBe('house');
+    expect(a.loads.find((l) => l.loadId === l2.id)!.protection[0].circuitId).toBe('c2');
+    expect(problems(p)).toEqual([]);
+  });
+
+  it('5051: a jumped group is limited to 40 A and should have one supply', () => {
+    const { p, bus, blk, w, load } = bench('5051', 12);
+    for (const i of [0, 1]) blk.params.circuits![i].linkNext = true; // 1+2+3
+    for (const c of blk.params.circuits!) c.rating = 20;
+    w(bus, 'p2', blk, 'in_c1', 1);
+    load('c1', 15);
+    load('c2', 15);
+    load('c3', 15);
+    let a = analyse(p);
+    const group = a.checks.find((c) => c.id.startsWith('clb-group-c1'))!;
+    expect(group.severity).toBe('error');
+    expect(group.message).toContain('45.0 A');
+    // The shared feed carries all three circuits.
+    const feed = a.cables.find((c) => c.toPort === 'in_c1')!;
+    expect(feed.loadCurrentA).toBeCloseTo(45);
+    w(bus, 'p3', blk, 'in_c3', 1);
+    a = analyse(p);
+    expect(a.checks.some((c) => c.id.startsWith('clb-double-fed-c1'))).toBe(true);
+  });
+
+  it('5052: common feed, negative bus and the 100 A block limit', () => {
+    const { p, bat, bus, blk, w, load } = bench('5052', 6);
+    w(bus, 'p2', blk, 'feed', 1);
+    w(blk, 'negfeed', bat, 'neg', 2);
+    const l1 = load('c1', 10, [blk, 'neg_c1']);
+    load('c2', 10, [blk, 'neg_c2']);
+    let a = analyse(p);
+    expect(problems(p)).toEqual([]);
+    const c1 = a.loads.find((l) => l.loadId === l1.id)!;
+    expect(c1.bankId).toBe('house');
+    expect(c1.returnPath).toBeDefined();
+    // The negative bus stud carries both returns.
+    expect(a.cables.find((c) => c.fromPort === 'negfeed')!.loadCurrentA).toBeCloseTo(20);
+    for (const c of blk.params.circuits!) c.rating = 30;
+    for (const id of ['c3', 'c4', 'c5']) load(id, 28, [blk, `neg_${id}`]);
+    a = analyse(p);
+    expect(a.checks.some((c) => c.id.startsWith('clb-block-'))).toBe(true);
+  });
+
+  it('5054 has twelve positions; all four reject breakers over 32 A and systems over 32 V', () => {
+    const { p, bat, bus, blk, w, load } = bench('5054', 12);
+    expect(portsOf(blk).filter((x) => x.id.startsWith('out_'))).toHaveLength(12);
+    expect(portsOf(blk).filter((x) => x.id.startsWith('neg_'))).toHaveLength(12);
+    w(bus, 'p2', blk, 'feed', 1);
+    w(blk, 'negfeed', bat, 'neg', 2);
+    blk.params.circuits![0].rating = 40;
+    const l = load('c1', 5, [blk, 'neg_c1']);
+    let a = analyse(p);
+    expect(a.checks.some((c) => c.id.startsWith('clb-rating-c1'))).toBe(true);
+    bat.params.voltage = 48;
+    l.params.voltage = 48;
+    a = analyse(p);
+    expect(a.checks.some((c) => c.id.startsWith('clb-voltage-'))).toBe(true);
   });
 });

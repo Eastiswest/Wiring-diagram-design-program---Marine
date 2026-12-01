@@ -6,7 +6,37 @@ import type {
   NetKind,
   PortDef,
   Side,
+  PanelCircuit,
 } from './types';
+
+/**
+ * Blue Sea Systems ST CLB circuit breaker blocks. Figures from Blue Sea's
+ * product listings: 32 A per circuit and 32 V DC on all four; 40 A per jumped
+ * circuit group on the independent-source blocks; 100 A per block on the
+ * common-source blocks, which also carry a negative bus.
+ */
+export const CLB_BLOCKS: Record<string, { circuits: number; independent: boolean; title: string }> = {
+  '5050': { circuits: 6, independent: true, title: '6 independent circuits' },
+  '5051': { circuits: 12, independent: true, title: '12 independent circuits' },
+  '5052': { circuits: 6, independent: false, title: '6 position, common source, negative bus' },
+  '5054': { circuits: 12, independent: false, title: '12 position, common source, negative bus' },
+};
+export const CLB_LIMITS = { perCircuitA: 32, perJumpedGroupA: 40, perBlockA: 100, maxVoltage: 32 };
+export const clbBlock = (params: ComponentParams) => CLB_BLOCKS[params.model ?? '5050'] ?? CLB_BLOCKS['5050'];
+
+/** Circuits of an independent-source block grouped by the jumpers fitted between their inputs. */
+export function jumpedGroups(circuits: PanelCircuit[]): PanelCircuit[][] {
+  const groups: PanelCircuit[][] = [];
+  circuits.forEach((c, i) => {
+    if (i > 0 && circuits[i - 1].linkNext) groups[groups.length - 1].push(c);
+    else groups.push([c]);
+  });
+  return groups;
+}
+
+function clbCircuits(count: number): PanelCircuit[] {
+  return Array.from({ length: count }, (_, i) => ({ id: `c${i + 1}`, name: `Circuit ${i + 1}`, rating: 15 }));
+}
 
 export interface ComponentDef {
   type: ComponentType;
@@ -19,6 +49,8 @@ export interface ComponentDef {
   defaults: ComponentParams;
   ports: (params: ComponentParams) => PortDef[];
   description: string;
+  /** Not listed in the palette under its own name; reached through palette presets instead */
+  hidden?: boolean;
 }
 
 const dcPair = (side: Side2 = 'lr'): PortDef[] =>
@@ -348,6 +380,35 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
       ...(p.circuits ?? []).map<PortDef>((c) => ({ id: `out_${c.id}`, label: c.name, kind: 'dc+', side: 'right' })),
     ],
     description: 'Breaker panel. Each circuit is a breaker with its own rating and output terminal.',
+  },
+  'clb-block': {
+    type: 'clb-block',
+    label: 'Blue Sea ST CLB circuit breaker block',
+    category: 'dc-distribution',
+    refPrefix: 'CB',
+    width: 170,
+    height: 160,
+    hidden: true,
+    defaults: { name: 'Breaker block', model: '5050', voltage: 12, circuits: clbCircuits(6) },
+    ports: (p) => {
+      const block = clbBlock(p);
+      const circuits = p.circuits ?? [];
+      if (block.independent) {
+        return [
+          ...circuits.map<PortDef>((c, i) => ({ id: `in_${c.id}`, label: `${i + 1}`, kind: 'dc+', side: 'left' })),
+          ...circuits.map<PortDef>((c) => ({ id: `out_${c.id}`, label: c.name, kind: 'dc+', side: 'right' })),
+        ];
+      }
+      return [
+        { id: 'feed', label: '+', kind: 'dc+', side: 'left' },
+        { id: 'negfeed', label: 'NEG', kind: 'dc-', side: 'left', group: 'neg' },
+        ...circuits.flatMap<PortDef>((c) => [
+          { id: `out_${c.id}`, label: c.name, kind: 'dc+', side: 'right' },
+          { id: `neg_${c.id}`, label: '-', kind: 'dc-', side: 'right', group: 'neg' },
+        ]),
+      ];
+    },
+    description: 'Blue Sea Systems ST CLB push-button circuit breaker block. 32 A per circuit, 32 V DC.',
   },
   shunt: {
     type: 'shunt',
@@ -728,3 +789,35 @@ export function isStudFuse(type: ComponentType | undefined): boolean {
 export function isSelector(type: ComponentType | undefined): boolean {
   return type === 'battery-selector' || type === 'battery-selector-12';
 }
+
+/** An entry in the component palette: a component type, optionally preset to a particular product. */
+export interface PaletteItem {
+  key: string;
+  type: ComponentType;
+  label: string;
+  refPrefix: string;
+  category: ComponentCategory;
+  description: string;
+  params?: Partial<ComponentParams>;
+}
+
+const PRESETS: PaletteItem[] = Object.entries(CLB_BLOCKS).map(([model, b]) => ({
+  key: `clb-block:${model}`,
+  type: 'clb-block' as const,
+  label: `Blue Sea ${model} breaker block (${b.circuits}-way${b.independent ? ', independent' : ', common + neg bus'})`,
+  refPrefix: 'CB',
+  category: 'dc-distribution' as const,
+  description: `Blue Sea Systems ${model} ST CLB circuit breaker block, ${b.title}. ${
+    b.independent
+      ? 'Each circuit has its own input terminal; jumpers can join neighbouring inputs. 32 A per circuit, 40 A per jumped group, 32 V DC.'
+      : 'One positive feed stud and a negative bus. 100 A per block, 32 A per circuit, 32 V DC.'
+  }`,
+  params: { model, name: `Breaker block ${model}`, circuits: clbCircuits(b.circuits) },
+}));
+
+export const PALETTE: PaletteItem[] = [
+  ...Object.values(CATALOGUE)
+    .filter((d) => !d.hidden)
+    .map((d) => ({ key: d.type, type: d.type, label: d.label, refPrefix: d.refPrefix, category: d.category, description: d.description })),
+  ...PRESETS,
+];

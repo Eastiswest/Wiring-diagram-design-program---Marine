@@ -1,6 +1,6 @@
 import type { Analysis, CableResult, CheckResult } from '../../calc/analysis';
 import { CONDUCTOR_COLOURS, CSA_SIZES } from '../../data/cableTables';
-import { CATALOGUE, isAcLoad, isDcLoad, portsOf } from '../../model/catalogue';
+import { CATALOGUE, CLB_LIMITS, clbBlock, isAcLoad, isDcLoad, jumpedGroups, portsOf } from '../../model/catalogue';
 import type { Cable, Component, ComponentParams, PanelCircuit } from '../../model/types';
 import { useProject } from '../../store/project';
 import { FIELDS, type FieldSpec } from './fields';
@@ -62,7 +62,7 @@ function Field({ spec, value, onChange }: { spec: FieldSpec; value: unknown; onC
   );
 }
 
-function CircuitsEditor({ circuits, onChange }: { circuits: PanelCircuit[]; onChange: (c: PanelCircuit[]) => void }) {
+function CircuitsEditor({ circuits, onChange, fixed, linkable, maxRating }: { circuits: PanelCircuit[]; onChange: (c: PanelCircuit[]) => void; fixed?: boolean; linkable?: boolean; maxRating?: number }) {
   const update = (i: number, patch: Partial<PanelCircuit>) => onChange(circuits.map((c, j) => (i === j ? { ...c, ...patch } : c)));
   const add = () => {
     let n = circuits.length + 1;
@@ -71,16 +71,25 @@ function CircuitsEditor({ circuits, onChange }: { circuits: PanelCircuit[]; onCh
   };
   return (
     <div className="circuits">
-      <div className="field-label">Circuits (one protective device per output, name and rating)</div>
+      <div className="field-label">{fixed ? 'Positions (name and breaker rating)' : 'Circuits (one protective device per output, name and rating)'}</div>
       {circuits.map((c, i) => (
-        <div key={c.id} className="circuit-row">
-          <input value={c.name} onChange={(e) => update(i, { name: e.target.value })} />
-          <input type="number" value={c.rating} onChange={(e) => update(i, { rating: Number(e.target.value) })} style={{ width: 60 }} />
-          <span>A</span>
-          <button className="icon" title="Remove circuit (its cables are removed too)" onClick={() => onChange(circuits.filter((_, j) => j !== i))}>×</button>
+        <div key={c.id}>
+          <div className="circuit-row">
+            {fixed ? <span className="circuit-no">{i + 1}</span> : null}
+            <input value={c.name} onChange={(e) => update(i, { name: e.target.value })} />
+            <input type="number" min={0} max={maxRating} value={c.rating} onChange={(e) => update(i, { rating: Number(e.target.value) })} style={{ width: 60 }} />
+            <span>A</span>
+            {fixed ? null : <button className="icon" title="Remove circuit (its cables are removed too)" onClick={() => onChange(circuits.filter((_, j) => j !== i))}>×</button>}
+          </div>
+          {linkable && i < circuits.length - 1 ? (
+            <label className="circuit-link" title={`Fit a jumper between input terminals ${i + 1} and ${i + 2} so both circuits share one supply`}>
+              <input type="checkbox" checked={Boolean(c.linkNext)} onChange={(e) => update(i, { linkNext: e.target.checked })} />
+              <span>{c.linkNext ? `Inputs ${i + 1} and ${i + 2} linked` : `Link inputs ${i + 1} and ${i + 2}`}</span>
+            </label>
+          ) : null}
         </div>
       ))}
-      <button className="small" onClick={add}>Add circuit</button>
+      {fixed ? null : <button className="small" onClick={add}>Add circuit</button>}
     </div>
   );
 }
@@ -132,6 +141,23 @@ function ComponentInspector({ component, analysis }: { component: Component; ana
         ),
       )}
       {(component.type === 'dc-panel' || component.type === 'ac-panel' || component.type === 'terminal-fuse-block') && <CircuitsEditor circuits={p.circuits ?? []} onChange={setCircuits} />}
+      {component.type === 'clb-block' ? (
+        <>
+          <p className="muted">
+            Blue Sea {p.model}: {clbBlock(p).title}.{' '}
+            {clbBlock(p).independent
+              ? `Each circuit has its own input terminal. Tick a link to fit a jumper between neighbouring inputs so they share one supply. ${CLB_LIMITS.perCircuitA} A per circuit, ${CLB_LIMITS.perJumpedGroupA} A per jumped group, ${CLB_LIMITS.maxVoltage} V DC.`
+              : `One positive feed and a negative bus. ${CLB_LIMITS.perBlockA} A per block, ${CLB_LIMITS.perCircuitA} A per circuit, ${CLB_LIMITS.maxVoltage} V DC.`}
+          </p>
+          <CircuitsEditor circuits={p.circuits ?? []} onChange={setCircuits} fixed linkable={clbBlock(p).independent} maxRating={CLB_LIMITS.perCircuitA} />
+          {clbBlock(p).independent ? (
+            <div className="field">
+              <span className="field-label">Input groups</span>
+              <small>{jumpedGroups(p.circuits ?? []).map((g) => (g.length > 1 ? `${g.map((c) => (p.circuits ?? []).indexOf(c) + 1).join('+')} linked` : `${(p.circuits ?? []).indexOf(g[0]) + 1}`)).join(' · ')}</small>
+            </div>
+          ) : null}
+        </>
+      ) : null}
       {component.type === 'battery' ? (
         <div className="field">
           <span className="field-label">Parallel batteries</span>

@@ -2,7 +2,7 @@
  * Full design analysis: load circuits, cable currents, automatic sizing,
  * voltage drop, battery bank budget and rule checks.
  */
-import { isAcLoad, isDcLoad, isSelector, isStudFuse } from '../model/catalogue';
+import { CLB_LIMITS, clbBlock, isAcLoad, isDcLoad, isSelector, isStudFuse, jumpedGroups } from '../model/catalogue';
 import type { Cable, Component, InsulationTemp, NetKind, Project, RulebookSettings, StandardId } from '../model/types';
 import { AMPACITY, CONDUCTOR_COLOURS, CSA_SIZES, ambientFactor, baseAmpacity, bundlingFactor } from '../data/cableTables';
 import { workboatCode3Checks } from './workboat3';
@@ -875,6 +875,49 @@ export function analyse(project: Project): Analysis {
         standard: 'general',
       });
     }
+  }
+
+  // ---- Blue Sea ST CLB circuit breaker blocks --------------------------------
+  for (const blk of comps.filter((c) => c.type === 'clb-block')) {
+    const info = clbBlock(blk.params);
+    const circuits = blk.params.circuits ?? [];
+    const title = `${blk.ref} Blue Sea ${blk.params.model ?? ''}`;
+    const flag = (id: string, severity: Severity, message: string, cableIds: string[] = []) =>
+      checks.push({ id: `clb-${id}-${blk.id}`, severity, message, componentIds: [blk.id], cableIds, standard: 'general' });
+    /** Continuous load current leaving through a circuit's output terminal. */
+    const outCables = (c: { id: string }) => project.cables.filter((w) => (w.from.component === blk.id && w.from.port === `out_${c.id}`) || (w.to.component === blk.id && w.to.port === `out_${c.id}`));
+    const circuitA = (c: { id: string }) => outCables(c).reduce((sum, w) => sum + (cableResults.get(w.id)?.loadCurrentA ?? 0), 0);
+    const wired = (port: string) => project.cables.some((w) => (w.from.component === blk.id && w.from.port === port) || (w.to.component === blk.id && w.to.port === port));
+
+    circuits.forEach((c, i) => {
+      if (c.rating > CLB_LIMITS.perCircuitA) flag(`rating-${c.id}`, 'error', `${title}: position ${i + 1} (${c.name}) has a ${c.rating} A breaker. The block is rated ${CLB_LIMITS.perCircuitA} A per circuit.`);
+      if (outCables(c).length && !c.rating) flag(`empty-${c.id}`, 'error', `${title}: position ${i + 1} (${c.name}) is wired but has no breaker rating set.`);
+    });
+    if (info.independent) {
+      for (const group of jumpedGroups(circuits)) {
+        const numbers = group.map((c) => circuits.indexOf(c) + 1);
+        const used = group.filter((c) => outCables(c).length);
+        const fed = group.filter((c) => wired(`in_${c.id}`));
+        if (used.length && !fed.length) {
+          flag(`unfed-${group[0].id}`, 'error', `${title}: position${numbers.length > 1 ? 's' : ''} ${numbers.join(', ')} ${numbers.length > 1 ? 'are' : 'is'} in use but ${numbers.length > 1 ? 'none of their linked input terminals is' : 'its input terminal is not'} connected to a supply.`);
+        }
+        if (group.length > 1) {
+          const amps = group.reduce((sum, c) => sum + circuitA(c), 0);
+          if (amps > CLB_LIMITS.perJumpedGroupA + 1e-9) {
+            flag(`group-${group[0].id}`, 'error', `${title}: linked positions ${numbers.join(', ')} carry ${amps.toFixed(1)} A between them. A jumped circuit group is rated ${CLB_LIMITS.perJumpedGroupA} A.`);
+          }
+          if (fed.length > 1) {
+            flag(`double-fed-${group[0].id}`, 'warning', `${title}: linked positions ${numbers.join(', ')} have more than one input terminal wired, which parallels those supplies through the jumpers. Feed a linked group from one terminal.`);
+          }
+        }
+      }
+    } else {
+      const total = circuits.reduce((sum, c) => sum + circuitA(c), 0);
+      if (total > CLB_LIMITS.perBlockA + 1e-9) flag('block', 'error', `${title}: the circuits draw ${total.toFixed(1)} A in total. The block is rated ${CLB_LIMITS.perBlockA} A.`);
+      if (circuits.some((c) => outCables(c).length) && !wired('feed')) flag('feed', 'error', `${title}: circuits are in use but the positive feed stud is not connected.`);
+    }
+    const overVoltage = loads.find((l) => l.kind === 'dc' && l.voltage > CLB_LIMITS.maxVoltage && (l.supplyPath ?? []).some((h) => !h.cableId && splitKey(h.from).component === blk.id));
+    if (overVoltage) flag('voltage', 'error', `${title} is in a ${overVoltage.voltage} V circuit (${overVoltage.ref} ${overVoltage.name}). The block is rated ${CLB_LIMITS.maxVoltage} V DC.`);
   }
 
   // ---- Protection vs load current ----------------------------------------

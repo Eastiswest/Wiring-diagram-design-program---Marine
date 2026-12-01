@@ -1,4 +1,5 @@
 import { createContext, useContext, type ReactElement } from 'react';
+import { CLB_BLOCKS } from '../../model/catalogue';
 import type { Component } from '../../model/types';
 
 /** Rotation of the symbol being drawn, so that text can stay readable. */
@@ -289,6 +290,46 @@ function BaseSymbol({ component, width, height }: Props): ReactElement {
                 <line x1={width - 34} y1={y} x2={width - 26} y2={y - 5} stroke={stroke} strokeWidth={1.2} />
                 <line x1={width - 26} y1={y} x2={width - 6} y2={y} stroke={stroke} strokeWidth={1.2} />
                 <Text x={width - 38} y={y + 3} size={8} anchor="end">{`${c.name} ${c.rating}A`}</Text>
+              </g>
+            );
+          })}
+        </g>
+      );
+    }
+    case 'clb-block': {
+      const block = CLB_BLOCKS[p.model ?? '5050'] ?? CLB_BLOCKS['5050'];
+      const circuits = p.circuits ?? [];
+      const n = circuits.length;
+      // Terminal rows match the port layout: evenly spaced down each side.
+      const rightCount = block.independent ? n : 2 * n;
+      const rightY = (k: number) => (height * (k + 1)) / (rightCount + 1);
+      const leftY = (k: number, count: number) => (height * (k + 1)) / (count + 1);
+      const busX = 26;
+      const negX = width - 16;
+      return (
+        <g>
+          <Box width={width} height={height} rx={2} />
+          <Text x={cx} y={11} size={8} weight={600}>{`${component.ref} · Blue Sea ${p.model ?? ''}`}</Text>
+          {block.independent ? null : (
+            <>
+              <line x1={busX} y1={rightY(0)} x2={busX} y2={Math.max(rightY(2 * n - 2), leftY(0, 2))} stroke={stroke} strokeWidth={3} />
+              <line x1={2} y1={leftY(0, 2)} x2={busX} y2={leftY(0, 2)} stroke={stroke} strokeWidth={1.5} />
+              <line x1={negX} y1={rightY(1)} x2={negX} y2={rightY(2 * n - 1)} stroke={stroke} strokeWidth={2} strokeDasharray="4 2" />
+              <polyline points={`2,${leftY(1, 2)} 14,${leftY(1, 2)} 14,${height - 6} ${negX},${height - 6} ${negX},${rightY(2 * n - 1)}`} fill="none" stroke={stroke} strokeWidth={1.2} strokeDasharray="4 2" />
+            </>
+          )}
+          {circuits.map((c, i) => {
+            const y = block.independent ? rightY(i) : rightY(2 * i);
+            const x1 = block.independent ? 2 : busX;
+            const bx = cx - 4;
+            return (
+              <g key={c.id}>
+                <line x1={x1} y1={y} x2={bx - 12} y2={y} stroke={stroke} strokeWidth={1.2} />
+                <rect x={bx - 12} y={y - 5} width={24} height={10} rx={2} fill={fill} stroke={stroke} strokeWidth={1.2} />
+                <Text x={bx} y={y + 3} size={7}>{c.rating ? `${c.rating}A` : '-'}</Text>
+                <line x1={bx + 12} y1={y} x2={width - 2} y2={y} stroke={stroke} strokeWidth={1.2} />
+                {block.independent ? null : <line x1={negX} y1={rightY(2 * i + 1)} x2={width - 2} y2={rightY(2 * i + 1)} stroke={stroke} strokeWidth={1} strokeDasharray="4 2" />}
+                {block.independent && c.linkNext && circuits[i + 1] ? <line x1={12} y1={y} x2={12} y2={rightY(i + 1)} stroke={stroke} strokeWidth={3} strokeLinecap="round" /> : null}
               </g>
             );
           })}

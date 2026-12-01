@@ -61,6 +61,7 @@ export type ComponentType =
   | 'breaker'
   | 'busbar'
   | 'dc-panel'
+  | 'clb-block'
   | 'shunt'
   | 'dc-load'
   | 'starter'
@@ -106,6 +107,8 @@ export interface PanelCircuit {
   name: string;
   /** Breaker or fuse rating, amps */
   rating: number;
+  /** Independent-source blocks: a jumper joins this circuit's input terminal to the next one's */
+  linkNext?: boolean;
 }
 
 /** Per-component parameters; only the fields relevant to the component type are used. */
@@ -164,6 +167,8 @@ export interface ComponentParams {
   relayType?: 'vsr' | 'ignition';
   /** Split charge relay: senses both sides, so a charge source on either side closes it */
   dualSense?: boolean;
+  /** Manufacturer part number where the component models a specific product */
+  model?: string;
   /** Selector switch position: off, 1, 2 or both */
   position?: 'off' | '1' | '2' | 'both';
   /** Neutral-earth link present (inverters, generators, isolation transformers) */

@@ -16,8 +16,7 @@ import {
 import '@xyflow/react/dist/style.css';
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import type { Analysis } from '../../calc/analysis';
-import { portDef } from '../../model/catalogue';
-import type { ComponentType } from '../../model/types';
+import { PALETTE, portDef, type PaletteItem } from '../../model/catalogue';
 import { useProject } from '../../store/project';
 import { CableEdge, RoutesContext, type CableEdgeType } from './CableEdge';
 import { routeProject } from './routeProject';
@@ -164,20 +163,20 @@ function Canvas({ analysis, showLabels }: { analysis: Analysis; showLabels: bool
   const onDrop = useCallback(
     (e: DragEvent) => {
       e.preventDefault();
-      const type = e.dataTransfer.getData(DRAG_MIME) as ComponentType;
-      if (!type) return;
+      const item = PALETTE.find((i) => i.key === e.dataTransfer.getData(DRAG_MIME));
+      if (!item) return;
       const pos = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-      addComponent(type, Math.round(pos.x / 10) * 10, Math.round(pos.y / 10) * 10);
+      addComponent(item.type, Math.round(pos.x / 10) * 10, Math.round(pos.y / 10) * 10, item.params);
     },
     [rf, addComponent],
   );
 
   const addAtCentre = useCallback(
-    (type: ComponentType) => {
+    (item: PaletteItem) => {
       const el = wrapper.current;
       const rect = el?.getBoundingClientRect();
       const centre = rect ? rf.screenToFlowPosition({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }) : { x: 0, y: 0 };
-      const c = addComponent(type, Math.round(centre.x / 10) * 10, Math.round(centre.y / 10) * 10);
+      const c = addComponent(item.type, Math.round(centre.x / 10) * 10, Math.round(centre.y / 10) * 10, item.params);
       select({ componentIds: [c.id], cableIds: [] });
     },
     [rf, addComponent, select],

@@ -1,9 +1,8 @@
 import { useState, type DragEvent } from 'react';
-import { CATALOGUE, CATEGORY_LABELS, CATEGORY_ORDER } from '../../model/catalogue';
-import type { ComponentType } from '../../model/types';
+import { CATEGORY_LABELS, CATEGORY_ORDER, PALETTE, type PaletteItem } from '../../model/catalogue';
 
 interface Props {
-  onAdd: (type: ComponentType) => void;
+  onAdd: (item: PaletteItem) => void;
 }
 
 export const DRAG_MIME = 'application/x-marine-component';
@@ -11,8 +10,8 @@ export const DRAG_MIME = 'application/x-marine-component';
 export function Palette({ onAdd }: Props) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
-  const onDragStart = (e: DragEvent, type: ComponentType) => {
-    e.dataTransfer.setData(DRAG_MIME, type);
+  const onDragStart = (e: DragEvent, item: PaletteItem) => {
+    e.dataTransfer.setData(DRAG_MIME, item.key);
     e.dataTransfer.effectAllowed = 'move';
   };
   return (
@@ -20,13 +19,13 @@ export function Palette({ onAdd }: Props) {
       <input className="palette-search" placeholder="Search components" value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="palette-scroll">
         {CATEGORY_ORDER.map((cat) => {
-          const items = Object.values(CATALOGUE).filter((d) => d.category === cat && (!q || d.label.toLowerCase().includes(q) || d.description.toLowerCase().includes(q)));
+          const items = PALETTE.filter((d) => d.category === cat && (!q || d.label.toLowerCase().includes(q) || d.description.toLowerCase().includes(q)));
           if (!items.length) return null;
           return (
             <section key={cat} className="palette-group">
               <h4>{CATEGORY_LABELS[cat]}</h4>
               {items.map((d) => (
-                <button key={d.type} className="palette-item" draggable onDragStart={(e) => onDragStart(e, d.type)} onClick={() => onAdd(d.type)} title={d.description}>
+                <button key={d.key} className="palette-item" draggable onDragStart={(e) => onDragStart(e, d)} onClick={() => onAdd(d)} title={d.description}>
                   <span className="palette-ref">{d.refPrefix}</span>
                   <span>{d.label}</span>
                 </button>

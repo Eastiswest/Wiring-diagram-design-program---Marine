@@ -6,7 +6,7 @@
  * edges. Path tracing from loads and sources to batteries gives the current
  * carried by every cable.
  */
-import { CATALOGUE, portsOf } from '../model/catalogue';
+import { CATALOGUE, clbBlock, portsOf } from '../model/catalogue';
 import type { Cable, Component, NetKind, PortDef, Project } from '../model/types';
 
 export type PortKey = string;
@@ -67,6 +67,18 @@ function internalLinks(component: Component, ports: PortDef[]): [string, string]
   }
   if (component.type === 'dc-panel') {
     for (const p of ports) if (p.id.startsWith('out_')) links.push(['feed', p.id]);
+  }
+  if (component.type === 'clb-block') {
+    const circuits = component.params.circuits ?? [];
+    if (clbBlock(component.params).independent) {
+      // Each circuit runs from its own input terminal; a jumper joins an input to the next one.
+      circuits.forEach((c, i) => {
+        links.push([`in_${c.id}`, `out_${c.id}`]);
+        if (c.linkNext && circuits[i + 1]) links.push([`in_${c.id}`, `in_${circuits[i + 1].id}`]);
+      });
+    } else {
+      for (const c of circuits) links.push(['feed', `out_${c.id}`]);
+    }
   }
   if (component.type === 'terminal-fuse-block') {
     for (const p of ports) if (p.id.startsWith('out_')) links.push(['in', p.id]);
@@ -242,7 +254,7 @@ export function protectionOnPath(net: Network, hops: Hop[]): ProtectionOnPath[] 
           protectionType: comp.params.protectionType,
         });
       }
-    } else if (t === 'dc-panel' || t === 'ac-panel' || t === 'terminal-fuse-block') {
+    } else if (t === 'dc-panel' || t === 'ac-panel' || t === 'terminal-fuse-block' || t === 'clb-block') {
       const outPort = [a.port, b.port].find((p) => p.startsWith('out_'));
       if (outPort) {
         const circuitId = outPort.slice(4);
@@ -253,7 +265,7 @@ export function protectionOnPath(net: Network, hops: Hop[]): ProtectionOnPath[] 
             ref: `${comp.ref}/${circuit.name}`,
             name: circuit.name,
             rating: circuit.rating,
-            protectionType: t === 'terminal-fuse-block' ? 'MRBF' : 'MCB',
+            protectionType: t === 'terminal-fuse-block' ? 'MRBF' : t === 'clb-block' ? 'thermal' : 'MCB',
             interruptA: t === 'terminal-fuse-block' ? comp.params.interruptA : undefined,
             circuitId,
           });

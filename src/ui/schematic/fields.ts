@@ -126,6 +126,7 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
   breaker: protection,
   busbar: [{ key: 'netKind', label: 'Network', type: 'select', options: netKindOptions }, { key: 'portCount', label: 'Studs', type: 'number' }, ratedA],
   'dc-panel': [voltage],
+  'clb-block': [voltage],
   shunt: [ratedA],
   'dc-load': [voltage, ...loadCommon],
   starter: [
