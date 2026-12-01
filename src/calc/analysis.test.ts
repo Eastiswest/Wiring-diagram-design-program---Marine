@@ -3,6 +3,7 @@ import { demoProject } from '../model/demo';
 import { makeCable, makeComponent, newProject } from '../model/project';
 import { analyse, sizeForCurrent } from './analysis';
 import { portsOf } from '../model/catalogue';
+import { studPosition } from '../ui/schematic/layout';
 import { ambientFactor, bundlingFactor } from '../data/cableTables';
 
 describe('cable tables', () => {
@@ -966,5 +967,80 @@ describe('circuits that are not complete yet', () => {
     // Both branches are still flagged, so neither reads as a finished size.
     expect(cable(left.id).provisional).toBeDefined();
     expect(cable(right.id).provisional).toBeDefined();
+  });
+});
+
+describe('explaining a missing supply path', () => {
+  type C = ReturnType<typeof makeComponent>;
+  /** Battery, stud MRBF, selector, 5051 block with inputs 1 to 3 linked, load on position 3. */
+  function rig(fault: 'none' | 'no stud' | 'selector off' | 'wrong position' | 'unlinked') {
+    const p = newProject('t', {}, 'leisure');
+    const add = (type: Parameters<typeof makeComponent>[1], x: number, y: number, params: Parameters<typeof makeComponent>[4] = {}) => {
+      const c = makeComponent(p, type, x, y, params);
+      p.components.push(c);
+      return c;
+    };
+    const w = (a: C, ap: string, b: C, bp: string, len = 1) => p.cables.push(makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len }));
+    const bat = add('battery', 100, 400, { name: 'House 1', voltage: 12, capacityAh: 75, chemistry: 'agm' });
+    const fuse = add('terminal-fuse', 0, 0, { rating: 150 });
+    Object.assign(fuse, studPosition(bat, fuse)); // drawn sitting on the battery terminal
+    const sel = add('battery-selector-12', 100, 150, { name: 'Selector', position: fault === 'selector off' ? 'off' : fault === 'wrong position' ? '2' : '1' });
+    const circuits = Array.from({ length: 12 }, (_, i) => ({ id: `c${i + 1}`, name: `Circuit ${i + 1}`, rating: 15, linkNext: fault !== 'unlinked' && i < 2 }));
+    const blk = add('clb-block', 400, 100, { model: '5051', name: 'Breaker block', circuits });
+    const load = add('dc-load', 700, 100, { name: 'VHF 2', amps: 6, voltage: 12 });
+    if (fault !== 'no stud') w(bat, 'pos', fuse, 'in', 0);
+    w(fuse, 'out', sel, 'in1');
+    w(sel, 'out', blk, 'in_c1');
+    w(blk, 'out_c3', load, 'pos');
+    w(load, 'neg', bat, 'neg');
+    const a = analyse(p);
+    return { a, error: a.checks.find((c) => c.id === `no-supply-${load.id}`)?.message, fuse, bat };
+  }
+
+  it('has nothing to explain when the path is complete', () => {
+    expect(rig('none').error).toBeUndefined();
+  });
+
+  it('names a stud fuse that is drawn on the battery but not joined to it', () => {
+    const { a, error, fuse, bat } = rig('no stud');
+    expect(error).toContain('Traced through');
+    expect(error).toContain('is not joined to a battery terminal');
+    // And the two terminals lying on top of each other are pointed out in their own right.
+    const touching = a.checks.find((c) => c.id.startsWith('touching-'))!;
+    expect(touching.componentIds.sort()).toEqual([fuse.id, bat.id].sort());
+  });
+
+  it('names a selector that is OFF or on the other input', () => {
+    expect(rig('selector off').error).toContain('Selector is set to OFF');
+    expect(rig('wrong position').error).toContain('is in position 2, so its input 1 is not connected through');
+  });
+
+  it('names a breaker block input with no supply and no link', () => {
+    expect(rig('unlinked').error).toContain('input terminal 3 has no supply connected, and it is not linked to a neighbouring input');
+  });
+});
+
+describe('a stud fuse dropped on a battery terminal', () => {
+  it('snaps on and is joined to the terminal', async () => {
+    (globalThis as { localStorage?: unknown }).localStorage ??= { getItem: () => null, setItem: () => undefined };
+    (globalThis as { window?: unknown }).window ??= { setTimeout: () => 0, clearTimeout: () => undefined };
+    const { useProject } = await import('../store/project');
+    const p = newProject('t', {}, 'leisure');
+    const bat = makeComponent(p, 'battery', 200, 300, { voltage: 12, capacityAh: 100, chemistry: 'agm' });
+    const fuse = makeComponent(p, 'terminal-fuse', 0, 0, {});
+    p.components.push(bat, fuse);
+    useProject.getState().loadProject(p);
+    const target = studPosition(bat, fuse);
+    useProject.getState().moveComponents([{ id: fuse.id, x: target.x + 9, y: target.y - 7 }]); // dropped nearly, not exactly, on the terminal
+    const after = useProject.getState().project;
+    const moved = after.components.find((c) => c.id === fuse.id)!;
+    expect({ x: moved.x, y: moved.y }).toEqual(target);
+    expect(after.cables).toHaveLength(1);
+    expect(after.cables[0].params.lengthM).toBe(0);
+    expect(analyse(after).cables[0].stud).toBe(true);
+    // Dropped well away from a battery, nothing is joined.
+    useProject.getState().loadProject(p);
+    useProject.getState().moveComponents([{ id: fuse.id, x: 600, y: 40 }]);
+    expect(useProject.getState().project.cables).toHaveLength(0);
   });
 });

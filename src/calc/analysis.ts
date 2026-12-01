@@ -4,6 +4,7 @@
  */
 import { CLB_LIMITS, clbBlock, isAcLoad, isDcLoad, isSelector, isStudFuse, jumpedGroups } from '../model/catalogue';
 import type { Cable, Component, InsulationTemp, NetKind, Project, RulebookSettings, StandardId } from '../model/types';
+import { portPositions } from '../ui/schematic/layout';
 import { AMPACITY, CONDUCTOR_COLOURS, CSA_SIZES, ambientFactor, baseAmpacity, bundlingFactor } from '../data/cableTables';
 import { workboatCode3Checks } from './workboat3';
 import {
@@ -17,6 +18,8 @@ import {
   type Network,
   type ProtectionOnPath,
 } from './network';
+
+const OPPOSITE_SIDE = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' } as const;
 
 export const INVERTER_EFFICIENCY = 0.85;
 export const DCDC_EFFICIENCY = 0.92;
@@ -310,6 +313,95 @@ export function analyse(project: Project): Analysis {
     return ids;
   };
 
+  /**
+   * Why a terminal has no path to a source: follow everything connected to it and report what
+   * the trace reaches and the open switch, unselected input or unconnected terminal that stops it.
+   */
+  const explainNoSource = (start: string, self: string): string => {
+    const ports = reachable(net, start);
+    const has = (id: string, port: string) => ports.has(portKey(id, port));
+    const reached = [...new Set([...ports].map((k) => splitKey(k).component))].filter((id) => id !== self).map((id) => byId.get(id)!).filter(Boolean);
+    if (!reached.length) return ' Nothing is connected to this terminal.';
+    const reasons: string[] = [];
+    const open = (c: Component, port: string, label: string) => {
+      if (has(c.id, port) && !isWired(c.id, port)) reasons.push(`${c.ref} ${c.params.name}: nothing is connected to its ${label} terminal`);
+    };
+    for (const c of reached) {
+      const name = `${c.ref} ${c.params.name}`;
+      switch (c.type) {
+        case 'battery-switch':
+        case 'control-switch':
+        case 'remote-isolator':
+          if (c.params.closed === false && has(c.id, 'in') !== has(c.id, 'out')) reasons.push(`${name} is set open`);
+          else {
+            open(c, 'in', 'IN');
+            open(c, 'out', 'OUT');
+          }
+          break;
+        case 'battery-selector':
+        case 'battery-selector-12': {
+          const pos = c.params.position ?? (c.type === 'battery-selector' ? 'both' : '1');
+          if (pos === 'off') reasons.push(`${name} is set to OFF`);
+          else {
+            for (const n of ['1', '2'] as const) {
+              const selected = pos === n || pos === 'both';
+              if (selected) open(c, `in${n}`, `input ${n}`);
+              else if (has(c.id, 'out') && isWired(c.id, `in${n}`)) reasons.push(`${name} is in position ${pos}, so its input ${n} is not connected through`);
+            }
+            open(c, 'out', 'COM');
+          }
+          break;
+        }
+        case 'split-charge-relay':
+          if (has(c.id, 'a') !== has(c.id, 'b')) reasons.push(`${name} only joins its two sides while charging, so a load cannot draw through it`);
+          break;
+        case 'fuse':
+        case 'breaker':
+          open(c, 'in', 'IN');
+          open(c, 'out', 'OUT');
+          break;
+        case 'terminal-fuse':
+        case 'terminal-fuse-block':
+          if (has(c.id, 'in') && !isWired(c.id, 'in')) reasons.push(`${name} is not joined to a battery terminal: its stud has no connection. Drag from its stud to the battery positive, or use "Add MRBF terminal fuse" on the battery`);
+          break;
+        case 'dc-panel':
+          open(c, 'feed', 'feed');
+          break;
+        case 'ac-panel':
+          open(c, 'feedL', 'L feed');
+          break;
+        case 'rcd':
+        case 'ac-breaker-2p':
+          open(c, 'inL', 'L in');
+          open(c, 'outL', 'L out');
+          break;
+        case 'clb-block': {
+          const circuits = c.params.circuits ?? [];
+          if (!clbBlock(c.params).independent) open(c, 'feed', 'positive feed');
+          else {
+            for (const group of jumpedGroups(circuits)) {
+              if (!group.some((x) => has(c.id, `in_${x.id}`))) continue;
+              if (group.some((x) => isWired(c.id, `in_${x.id}`))) continue;
+              const numbers = group.map((x) => circuits.indexOf(x) + 1);
+              reasons.push(`${name}: input ${numbers.length > 1 ? `terminals ${numbers.join(', ')} are linked but none has` : `terminal ${numbers[0]} has no`} supply connected${numbers.length === 1 ? ', and it is not linked to a neighbouring input' : ''}`);
+            }
+          }
+          break;
+        }
+        case 'alternator':
+        case 'mppt':
+        case 'charger':
+          reasons.push(`${name} is a charge source, not a battery`);
+          break;
+        default:
+          break;
+      }
+    }
+    const names = reached.map((c) => c.ref);
+    const list = names.length > 8 ? `${names.slice(0, 8).join(', ')} and ${names.length - 8} more` : names.join(', ');
+    return ` Traced through ${list} without reaching a battery. ${reasons.length ? `It stops because: ${reasons.slice(0, 4).join('; ')}.` : 'None of those is connected on to a battery positive terminal.'}`;
+  };
+
   // ---- DC loads (incl. inverters and converters as loads) -----------------
   const isWired = (id: string, port: string) => project.cables.some((w) => (w.from.component === id && w.from.port === port) || (w.to.component === id && w.to.port === port));
   /** A remote isolator's control circuit is a load once its control or ground terminal is wired. */
@@ -417,7 +509,7 @@ export function analyse(project: Project): Analysis {
       checks.push({
         id: `no-supply-${c.id}`,
         severity: 'error',
-        message: `${c.ref} ${p.name}: positive terminal has no path to a battery or DC-DC output.${affected.length ? ' The cables on this unfinished circuit are sized provisionally from the loads wired to them, and voltage drop is only counted over the part that is drawn.' : ''}`,
+        message: `${c.ref} ${p.name}: positive terminal has no path to a battery or DC-DC output.${explainNoSource(portKey(c.id, posPort), c.id)}${affected.length ? ' Until then its cables are sized provisionally.' : ''}`,
         componentIds: [c.id],
         cableIds: affected,
         standard: 'general',
@@ -527,7 +619,7 @@ export function analyse(project: Project): Analysis {
       checks.push({
         id: `ac-no-supply-${c.id}`,
         severity: 'error',
-        message: `${c.ref} ${p.name}: line terminal has no path to shore, generator, inverter or transformer.${affected.length ? ' The cables on this unfinished circuit are sized provisionally from the loads wired to them.' : ''}`,
+        message: `${c.ref} ${p.name}: line terminal has no path to shore, generator, inverter or transformer.${explainNoSource(portKey(c.id, ports[0]), c.id).replace('without reaching a battery', 'without reaching an AC source').replace('connected on to a battery positive terminal', 'connected on to an AC source')}${affected.length ? ' Until then its cables are sized provisionally.' : ''}`,
         componentIds: [c.id],
         cableIds: affected,
         standard: 'general',
@@ -897,6 +989,32 @@ export function analyse(project: Project): Analysis {
       if (interconnects.has(other.id) || (!onTerminal(other, cable.from) && !onTerminal(other, cable.to))) continue;
       const size = cableResults.get(other.id)?.csa;
       if (size && size > r.csa) r.csa = r.autoCsa = size;
+    }
+  }
+
+  // Terminals drawn on top of each other look connected but are not unless a cable or stud link joins them.
+  {
+    const placed = comps.flatMap((c) => portPositions(c).map((pt) => ({ c, pt, x: c.x + pt.x, y: c.y + pt.y })));
+    const joined = new Set(project.cables.flatMap((w) => [`${portKey(w.from.component, w.from.port)}|${portKey(w.to.component, w.to.port)}`, `${portKey(w.to.component, w.to.port)}|${portKey(w.from.component, w.from.port)}`]));
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i];
+        const b = placed[j];
+        if (a.c.id === b.c.id || Math.abs(a.x - b.x) > 6 || Math.abs(a.y - b.y) > 6) continue;
+        // Parts butted together meet on facing sides; the same side means one part lies on top of another.
+        if (OPPOSITE_SIDE[a.pt.side] !== b.pt.side) continue;
+        if (a.pt.kind !== b.pt.kind && a.pt.kind !== 'any' && b.pt.kind !== 'any') continue;
+        if (joined.has(`${portKey(a.c.id, a.pt.id)}|${portKey(b.c.id, b.pt.id)}`)) continue;
+        if (net.netOf.get(portKey(a.c.id, a.pt.id)) === net.netOf.get(portKey(b.c.id, b.pt.id))) continue;
+        checks.push({
+          id: `touching-${a.c.id}-${a.pt.id}-${b.c.id}-${b.pt.id}`,
+          severity: 'warning',
+          message: `${a.c.ref} ${a.c.params.name} [${a.pt.label || a.pt.id}] is drawn on ${b.c.ref} ${b.c.params.name} [${b.pt.label || b.pt.id}] but the two terminals are not connected. Drag from one terminal to the other to join them.`,
+          componentIds: [a.c.id, b.c.id],
+          cableIds: [],
+          standard: 'general',
+        });
+      }
     }
   }
 

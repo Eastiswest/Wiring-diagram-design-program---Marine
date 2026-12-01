@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { demoProject } from '../model/demo';
-import { portDef } from '../model/catalogue';
-import { attachedTerminalFuses, nodeSize, rotatedOrigin, studPosition } from '../ui/schematic/layout';
+import { isStudFuse, portDef } from '../model/catalogue';
+import { attachedTerminalFuses, nodeSize, portPositions, rotatedOrigin, studPosition } from '../ui/schematic/layout';
 import { makeCable, makeComponent, validateProject } from '../model/project';
 import type { Cable, CableParams, Component, ComponentParams, ComponentType, Project, RulebookSettings, VesselInfo } from '../model/types';
 
@@ -228,6 +228,19 @@ export const useProject = create<State>((set, get) => ({
           f.y += dy;
         }
       }
+    }
+    // A terminal fuse dropped with its stud on a battery positive bolts on: it snaps to the terminal and is joined to it.
+    for (const fuse of draft.components.filter((c) => moved.has(c.id) && isStudFuse(c.type))) {
+      const wired = draft.cables.some((w) => (w.from.component === fuse.id && w.from.port === 'in') || (w.to.component === fuse.id && w.to.port === 'in'));
+      const stud = portPositions(fuse).find((pt) => pt.id === 'in');
+      if (wired || !stud) continue;
+      const battery = draft.components.find((b) => {
+        const pos = b.type === 'battery' ? portPositions(b).find((pt) => pt.id === 'pos') : undefined;
+        return pos && Math.hypot(b.x + pos.x - (fuse.x + stud.x), b.y + pos.y - (fuse.y + stud.y)) <= 18;
+      });
+      if (!battery) continue;
+      Object.assign(fuse, studPosition(battery, fuse));
+      draft.cables.push(makeCable(draft, { component: battery.id, port: 'pos' }, { component: fuse.id, port: 'in' }, { lengthM: 0, colour: 'red', notes: 'Stud mounted' }));
     }
     set({ project: draft, past: [...past.slice(-HISTORY_LIMIT), project], future: [], dirty: true });
   },
