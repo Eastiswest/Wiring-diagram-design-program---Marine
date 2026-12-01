@@ -284,6 +284,7 @@ function CableInspector({ cable, result, analysis }: { cable: Cable; result?: Ca
       {result ? (
         <section className="result-block">
           <h4>Sizing</h4>
+          {result.provisional ? <p className="provisional">Provisional. {result.provisional}, so this cable's current is only known from the loads wired to it. Finish the circuit for a final size and voltage drop.</p> : null}
           <dl>
             <dt>Network</dt><dd>{result.kind} ({result.expectedColour})</dd>
             <dt>Load current</dt><dd>{fmt(result.loadCurrentA)} A</dd>
@@ -340,7 +341,7 @@ export function Inspector({ analysis }: Props) {
               <li key={k}><span className="dot" style={{ background: v.hex }} /> {k} – {v.name}</li>
             ))}
           </ul>
-          <p className="muted">Cable labels: tag · size (* = automatic) · length.</p>
+          <p className="muted">Cable labels: tag · size (* = automatic, ? = provisional, circuit not complete) · length.</p>
         </section>
       </div>
     </aside>

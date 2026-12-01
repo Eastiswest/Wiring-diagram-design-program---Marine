@@ -863,3 +863,108 @@ describe('remote isolator with a fused switch output', () => {
     }
   });
 });
+
+describe('circuits that are not complete yet', () => {
+  type C = ReturnType<typeof makeComponent>;
+  /**
+   * The reported drawing: a switch feeds a terminal block that fans out to two nav lights, one of
+   * them entered as 100 A on a 10 m run. The negatives return to the battery, but the feed to the
+   * switch does not reach a battery yet.
+   */
+  function navLights(completeSupply: boolean) {
+    const p = newProject('t', {}, 'leisure');
+    const add = (type: Parameters<typeof makeComponent>[1], params: Parameters<typeof makeComponent>[4] = {}) => {
+      const c = makeComponent(p, type, 0, 0, params);
+      p.components.push(c);
+      return c;
+    };
+    const w = (a: C, ap: string, b: C, bp: string, len = 1) => {
+      const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
+      p.cables.push(c);
+      return c;
+    };
+    const bat = add('battery', { voltage: 12, capacityAh: 200, chemistry: 'agm' });
+    const fuse = add('fuse', { rating: 125 });
+    const sw = add('control-switch', { name: 'Nav lights' });
+    const tb = add('terminal-block', { name: 'Nav lights', portCount: 4 });
+    const port = add('dc-load', { name: 'Port nav light', watts: 1, voltage: 12, critical: true, category: 'navigation' });
+    const stbd = add('dc-load', { name: 'Stbd nav light', amps: 100, voltage: 12, critical: true, category: 'navigation' });
+    const feed = w(fuse, 'out', sw, 'in', 1);
+    const toBlock = w(sw, 'out', tb, 'p2', 1);
+    w(tb, 'p3', port, 'pos', 6);
+    const toStbd = w(tb, 'p1', stbd, 'pos', 10);
+    w(port, 'neg', bat, 'neg', 6);
+    const stbdNeg = w(stbd, 'neg', bat, 'neg', 10);
+    if (completeSupply) w(bat, 'pos', fuse, 'in', 0.1);
+    return { p, feed, toBlock, toStbd, stbdNeg, stbd };
+  }
+
+  it('carries the load current along the drawn part instead of sizing it at zero amps', () => {
+    const { p, feed, toBlock, toStbd, stbdNeg } = navLights(false);
+    const a = analyse(p);
+    const cable = (id: string) => a.cables.find((c) => c.cableId === id)!;
+    // The cable to the 100 A load carries 100 A, and so does everything on the only way back from it.
+    expect(cable(toStbd.id).loadCurrentA).toBeCloseTo(100);
+    expect(cable(toBlock.id).loadCurrentA).toBeCloseTo(100 + 1 / 12);
+    expect(cable(feed.id).loadCurrentA).toBeCloseTo(100 + 1 / 12);
+    // Nothing on it is left at the minimum size: positive and negative can both carry the load.
+    expect(cable(toStbd.id).csa!).toBeGreaterThanOrEqual(25);
+    expect(cable(toStbd.id).ampacityA!).toBeGreaterThanOrEqual(100);
+    expect(cable(stbdNeg.id).ampacityA!).toBeGreaterThanOrEqual(100);
+    expect(cable(toBlock.id).ampacityA!).toBeGreaterThanOrEqual(100);
+    // The drawn fuse is found on the partial circuit and protects those cables.
+    expect(cable(toStbd.id).protectedBy!.rating).toBe(125);
+  });
+
+  it('says the size is provisional, on the cable and in the findings', () => {
+    const { p, toStbd, stbdNeg, stbd } = navLights(false);
+    const a = analyse(p);
+    const r = a.cables.find((c) => c.cableId === toStbd.id)!;
+    expect(r.provisional).toContain('Stbd nav light');
+    expect(r.provisional).toContain('not complete');
+    expect(r.issues.join(' ')).toContain('Provisional');
+    // The complete negative return is not provisional.
+    expect(a.cables.find((c) => c.cableId === stbdNeg.id)!.provisional).toBeUndefined();
+    const finding = a.checks.find((c) => c.id === `no-supply-${stbd.id}`)!;
+    expect(finding.cableIds).toContain(toStbd.id);
+    expect(finding.message).toContain('provisionally');
+    expect(a.loads.find((l) => l.loadId === stbd.id)!.incomplete).toBe(true);
+  });
+
+  it('gives a final, larger size once the circuit is complete and voltage drop applies in full', () => {
+    const before = analyse(navLights(false).p);
+    const { p, toStbd, stbd } = navLights(true);
+    const a = analyse(p);
+    const r = a.cables.find((c) => c.cableId === toStbd.id)!;
+    expect(r.provisional).toBeUndefined();
+    expect(a.loads.find((l) => l.loadId === stbd.id)!.incomplete).toBeUndefined();
+    // 100 A over 10 m each way at 3 % on 12 V needs far more copper than current rating alone.
+    expect(r.csa!).toBeGreaterThanOrEqual(95);
+    expect(r.csa!).toBeGreaterThanOrEqual(before.cables.find((c) => c.tag === r.tag)!.csa!);
+  });
+
+  it('stops at a real fork rather than guessing which way the supply will come', () => {
+    const p = newProject('t', {}, 'leisure');
+    const load = makeComponent(p, 'dc-load', 0, 0, { amps: 20, voltage: 12 });
+    const bus = makeComponent(p, 'busbar', 0, 0, { netKind: 'dc+', portCount: 4 });
+    const f1 = makeComponent(p, 'fuse', 0, 0, { rating: 30 });
+    const f2 = makeComponent(p, 'fuse', 0, 0, { rating: 30 });
+    p.components.push(load, bus, f1, f2);
+    const w = (a: C, ap: string, b: C, bp: string) => {
+      const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: 1 });
+      p.cables.push(c);
+      return c;
+    };
+    const first = w(load, 'pos', bus, 'p1');
+    const left = w(bus, 'p2', f1, 'out');
+    const right = w(bus, 'p3', f2, 'out');
+    const a = analyse(p);
+    const cable = (id: string) => a.cables.find((c) => c.cableId === id)!;
+    expect(cable(first.id).loadCurrentA).toBe(20);
+    expect(cable(left.id).loadCurrentA).toBe(0);
+    expect(cable(right.id).loadCurrentA).toBe(0);
+    // Both branches are still flagged, so neither reads as a finished size.
+    expect(cable(left.id).provisional).toBeDefined();
+    expect(cable(right.id).provisional).toBeDefined();
+  });
+});

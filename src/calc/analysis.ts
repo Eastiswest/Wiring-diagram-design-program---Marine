@@ -56,6 +56,8 @@ export interface LoadCircuit {
   viaConverter?: string;
   /** Momentary load (engine cranking): sized on voltage drop, exempt from protection */
   intermittent?: boolean;
+  /** The circuit is not complete; the paths, protection and voltage drop cover only the part that is drawn */
+  incomplete?: boolean;
   issues: string[];
 }
 
@@ -91,6 +93,8 @@ export interface CableResult {
   insulationTemp: InsulationTemp;
   /** Direct stud connection (e.g. battery terminal to MRBF), no cable to size */
   stud?: boolean;
+  /** Set when the cable is on a circuit that is not complete: why its current, and so its size, is provisional */
+  provisional?: string;
   issues: string[];
 }
 
@@ -256,6 +260,56 @@ export function analyse(project: Project): Analysis {
     });
   }
 
+  // ---- Circuits that are not complete yet ---------------------------------
+  // A load with no path to a source must not leave its cables at zero amps: a cable is then
+  // "sized" at the minimum and looks finished. Instead the load's current is carried along the
+  // part of the circuit that is drawn, following the only way on from its terminal, and every
+  // cable on that unfinished circuit is marked provisional.
+  /** Cable id to the loads whose unfinished circuit it is on */
+  const provisionalCables = new Map<string, Set<string>>();
+  const joinedPorts = (start: string): string[] => {
+    const seen = new Set([start]);
+    const stack = [start];
+    while (stack.length) for (const n of net.adj.get(stack.pop()!) ?? []) if (!n.cableId && !seen.has(n.to)) (seen.add(n.to), stack.push(n.to));
+    return [...seen];
+  };
+  const provisionalChain = (start: string): Hop[] => {
+    const hops: Hop[] = [];
+    const used = new Set<string>();
+    let at = start;
+    for (let guard = 0; guard < 500; guard++) {
+      const options: { from: string; to: string; cableId: string; deadEnd: boolean }[] = [];
+      for (const port of joinedPorts(at)) {
+        for (const n of net.adj.get(port) ?? []) {
+          if (!n.cableId || used.has(n.cableId)) continue;
+          // A cable that ends on a terminal with nothing beyond it (another load's terminal, say) is a branch, not the way on.
+          const deadEnd = (net.adj.get(n.to) ?? []).every((x) => x.cableId === n.cableId);
+          options.push({ from: port, to: n.to, cableId: n.cableId, deadEnd });
+        }
+      }
+      const onward = options.filter((o) => !o.deadEnd);
+      const next = onward.length === 1 ? onward[0] : options.length === 1 ? options[0] : undefined;
+      if (!next) {
+        // Where the drawn part ends on a fuse, breaker or panel circuit, that device still protects it.
+        const through = joinedPorts(at).find((port) => port !== at);
+        if (through && hops.length) hops.push({ from: at, to: through });
+        break;
+      }
+      if (next.from !== at) hops.push({ from: at, to: next.from });
+      hops.push({ from: next.from, to: next.to, cableId: next.cableId });
+      used.add(next.cableId);
+      at = next.to;
+    }
+    return hops;
+  };
+  /** Mark every cable electrically joined to this terminal as provisional, and return their ids. */
+  const markProvisional = (start: string, reason: string /* the load, by ref and name */): string[] => {
+    const ports = reachable(net, start);
+    const ids = project.cables.filter((w) => ports.has(portKey(w.from.component, w.from.port)) || ports.has(portKey(w.to.component, w.to.port))).map((w) => w.id);
+    for (const id of ids) (provisionalCables.get(id) ?? provisionalCables.set(id, new Set()).get(id)!).add(reason);
+    return ids;
+  };
+
   // ---- DC loads (incl. inverters and converters as loads) -----------------
   const isWired = (id: string, port: string) => project.cables.some((w) => (w.from.component === id && w.from.port === port) || (w.to.component === id && w.to.port === port));
   /** A remote isolator's control circuit is a load once its control or ground terminal is wired. */
@@ -355,23 +409,31 @@ export function analyse(project: Project): Analysis {
       }
     } else {
       load.issues.push('No path from the positive terminal to a battery or converter output.');
+      load.incomplete = true;
+      load.supplyPath = provisionalChain(portKey(c.id, posPort));
+      load.protection = protectionOnPath(net, load.supplyPath);
+      assignProtection(net, load.supplyPath, protectionOnCable);
+      const affected = markProvisional(portKey(c.id, posPort), `${c.ref} ${p.name}`);
       checks.push({
         id: `no-supply-${c.id}`,
         severity: 'error',
-        message: `${c.ref} ${p.name}: positive terminal has no path to a battery or DC-DC output.`,
+        message: `${c.ref} ${p.name}: positive terminal has no path to a battery or DC-DC output.${affected.length ? ' The cables on this unfinished circuit are sized provisionally from the loads wired to them, and voltage drop is only counted over the part that is drawn.' : ''}`,
         componentIds: [c.id],
-        cableIds: [],
+        cableIds: affected,
         standard: 'general',
       });
     }
     if (!ret) {
       load.issues.push('No path from the negative terminal back to the battery.');
+      load.incomplete = true;
+      load.returnPath = provisionalChain(portKey(c.id, negPort));
+      const affected = markProvisional(portKey(c.id, negPort), `${c.ref} ${p.name}`);
       checks.push({
         id: `no-return-${c.id}`,
         severity: 'error',
-        message: `${c.ref} ${p.name}: negative terminal has no return path to the battery.`,
+        message: `${c.ref} ${p.name}: negative terminal has no return path to the battery.${affected.length ? ' The cables on this unfinished return are sized provisionally from the loads wired to them.' : ''}`,
         componentIds: [c.id],
-        cableIds: [],
+        cableIds: affected,
         standard: 'general',
       });
     }
@@ -396,12 +458,13 @@ export function analyse(project: Project): Analysis {
       });
     }
     if (supply) assignProtection(net, supply.hops, protectionOnCable);
+    // load.supplyPath / returnPath are the traced paths, or the drawn part of an unfinished circuit.
     if (intermittent) {
-      addCurrent(crankCurrentOnCable, supply?.hops, currentA);
-      addCurrent(crankCurrentOnCable, ret?.hops, currentA);
+      addCurrent(crankCurrentOnCable, load.supplyPath, currentA);
+      addCurrent(crankCurrentOnCable, load.returnPath, currentA);
     } else {
-      addCurrent(loadCurrentOnCable, supply?.hops, currentA);
-      addCurrent(loadCurrentOnCable, ret?.hops, currentA);
+      addCurrent(loadCurrentOnCable, load.supplyPath, currentA);
+      addCurrent(loadCurrentOnCable, load.returnPath, currentA);
     }
     loads.push(load);
   }
@@ -456,23 +519,31 @@ export function analyse(project: Project): Analysis {
       if (src.type === 'inverter' || src.type === 'inverter-charger') load.viaInverter = src.id;
     } else {
       load.issues.push('No path from L to an AC source.');
+      load.incomplete = true;
+      load.supplyPath = provisionalChain(portKey(c.id, ports[0]));
+      load.protection = protectionOnPath(net, load.supplyPath);
+      assignProtection(net, load.supplyPath, protectionOnCable);
+      const affected = markProvisional(portKey(c.id, ports[0]), `${c.ref} ${p.name}`);
       checks.push({
         id: `ac-no-supply-${c.id}`,
         severity: 'error',
-        message: `${c.ref} ${p.name}: line terminal has no path to shore, generator, inverter or transformer.`,
+        message: `${c.ref} ${p.name}: line terminal has no path to shore, generator, inverter or transformer.${affected.length ? ' The cables on this unfinished circuit are sized provisionally from the loads wired to them.' : ''}`,
         componentIds: [c.id],
-        cableIds: [],
+        cableIds: affected,
         standard: 'general',
       });
     }
     if (!ret) {
       load.issues.push('No neutral return to the source.');
+      load.incomplete = true;
+      load.returnPath = provisionalChain(portKey(c.id, ports[1]));
+      const affected = markProvisional(portKey(c.id, ports[1]), `${c.ref} ${p.name}`);
       checks.push({
         id: `ac-no-neutral-${c.id}`,
         severity: 'error',
-        message: `${c.ref} ${p.name}: neutral has no return path to its source.`,
+        message: `${c.ref} ${p.name}: neutral has no return path to its source.${affected.length ? ' The cables on this unfinished neutral are sized provisionally from the loads wired to them.' : ''}`,
         componentIds: [c.id],
-        cableIds: [],
+        cableIds: affected,
         standard: 'ISO13297',
       });
     }
@@ -506,8 +577,8 @@ export function analyse(project: Project): Analysis {
           : undefined;
       assignProtection(net, supply.hops, protectionOnCable, fallback);
     }
-    addCurrent(loadCurrentOnCable, supply?.hops, currentA);
-    addCurrent(loadCurrentOnCable, ret?.hops, currentA);
+    addCurrent(loadCurrentOnCable, load.supplyPath, currentA);
+    addCurrent(loadCurrentOnCable, load.returnPath, currentA);
     return load;
   };
 
@@ -744,8 +815,10 @@ export function analyse(project: Project): Analysis {
       colourOk,
       insulationTemp: cable.params.insulationTemp,
       stud: onStud,
+      provisional: provisionalCables.has(cable.id) ? `The circuit of ${[...provisionalCables.get(cable.id)!].join(' and ')} is not complete` : undefined,
       issues: [],
     };
+    if (r.provisional) r.issues.push(`Provisional size. ${r.provisional}.`);
     if (isPower) {
       r.autoCsa = sizeForCurrent(requiredA, cable, rb);
       r.csa = cable.params.csa ?? r.autoCsa;
@@ -770,7 +843,7 @@ export function analyse(project: Project): Analysis {
   for (let iter = 0; iter < 200; iter++) {
     let changed = false;
     for (const load of loads) {
-      if (!load.supplyPath || !load.returnPath) continue;
+      if (!load.supplyPath && !load.returnPath) continue;
       const vd = computeVd(load);
       const pct = (vd / load.voltage) * 100;
       if (pct <= load.vdLimitPct) continue;
@@ -796,10 +869,11 @@ export function analyse(project: Project): Analysis {
     if (!changed) break;
   }
   for (const load of loads) {
-    if (!load.supplyPath || !load.returnPath) continue;
+    if (!load.supplyPath && !load.returnPath) continue;
     load.vdVolts = computeVd(load);
     load.vdPct = (load.vdVolts / load.voltage) * 100;
-    if (load.vdPct > load.vdLimitPct + 1e-9) {
+    // An unfinished circuit already carries an error; its drop is only part of the story.
+    if (!load.incomplete && load.vdPct > load.vdLimitPct + 1e-9) {
       load.issues.push(`Voltage drop ${load.vdPct.toFixed(1)} % exceeds ${load.vdLimitPct} %.`);
       checks.push({
         id: `vd-${load.loadId}`,

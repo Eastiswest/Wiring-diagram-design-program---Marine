@@ -197,3 +197,5 @@ table.checklist tbody tr:hover td { background: none; }
 .circuit-no { width: 18px; text-align: right; color: var(--muted); font-size: 12px; }
 .circuit-link { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); margin: 0 0 2px 24px; }
 .circuit-link input { width: auto; }
+
+.provisional { background: var(--warning-soft); border-left: 3px solid var(--warning); padding: 6px 8px; border-radius: 0 5px 5px 0; font-size: 12px; margin: 0 0 8px; }

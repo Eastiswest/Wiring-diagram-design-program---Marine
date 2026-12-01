@@ -7,7 +7,8 @@ import { keepOutRect, routeAllCables, type CableToRoute, type Route } from './ro
 export function cableLabel(cable: Cable, result?: CableResult): string {
   const parts = [cable.params.tag];
   if (result?.stud) parts.push('stud');
-  if (result?.csa) parts.push(`${result.csa} mm²${result.manual ? '' : '*'}`);
+  // '*' = sized automatically; '?' = automatic but provisional, because the circuit is not complete.
+  if (result?.csa) parts.push(`${result.csa} mm²${result.manual ? '' : result.provisional ? '?' : '*'}`);
   if (cable.params.lengthM) parts.push(`${cable.params.lengthM} m`);
   return parts.join(' · ');
 }
