@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import { demoProject } from '../model/demo';
-import { isStudFuse, portDef } from '../model/catalogue';
+import { isStudFuse, portDef, portsOf } from '../model/catalogue';
 import { attachedTerminalFuses, nodeSize, portPositions, rotatedOrigin, studPosition } from '../ui/schematic/layout';
-import { makeCable, makeComponent, validateProject } from '../model/project';
+import { makeCable, makeComponent, migrateProject, validateProject } from '../model/project';
 import type { Cable, CableParams, Component, ComponentParams, ComponentType, Project, RulebookSettings, VesselInfo } from '../model/types';
 
 const STORAGE_KEY = 'marine-electrical-designer/project';
@@ -66,7 +66,7 @@ function loadInitial(): Project {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (!validateProject(parsed)) return parsed as Project;
+      if (!validateProject(parsed)) return migrateProject(parsed as Project);
     }
   } catch {
     /* fall through to demo */
@@ -254,7 +254,11 @@ export const useProject = create<State>((set, get) => ({
   updateComponent: (id, params) =>
     get().commit((d) => {
       const c = d.components.find((x) => x.id === id);
-      if (c) c.params = { ...c.params, ...params };
+      if (!c) return;
+      c.params = { ...c.params, ...params };
+      // A setting can change which terminals exist; a cable cannot stay on one that has gone.
+      const ports = new Set(portsOf(c).map((x) => x.id));
+      d.cables = d.cables.filter((w) => (w.from.component !== id || ports.has(w.from.port)) && (w.to.component !== id || ports.has(w.to.port)));
     }),
   updateComponentRef: (id, ref) =>
     get().commit((d) => {
@@ -316,7 +320,7 @@ export const useProject = create<State>((set, get) => ({
     get().commit((d) => {
       d.name = name;
     }),
-  loadProject: (project) => set({ project, past: [], future: [], selection: { componentIds: [], cableIds: [] }, dirty: false, view: 'schematic' }),
+  loadProject: (project) => set({ project: migrateProject(project), past: [], future: [], selection: { componentIds: [], cableIds: [] }, dirty: false, view: 'schematic' }),
   newFromDemo: () => get().loadProject(demoProject()),
   undo: () => {
     const { past, project, future } = get();

@@ -136,7 +136,7 @@ function ComponentInspector({ component, analysis }: { component: Component; ana
         <label className="field"><span className="field-label">Ref</span><input value={component.ref} onChange={(e) => updateRef(component.id, e.target.value)} /></label>
         <label className="field"><span className="field-label">Name</span><input value={p.name} onChange={(e) => set({ name: e.target.value })} /></label>
       </div>
-      {FIELDS[component.type].map((spec) =>
+      {FIELDS[component.type].filter((spec) => !spec.visible || spec.visible(p)).map((spec) =>
         spec.key === 'portCount' ? (
           <Field key={spec.key} spec={spec} value={p.portCount} onChange={(v) => setPortCount(Math.max(1, Math.min(24, Number(v) || 1)))} />
         ) : (

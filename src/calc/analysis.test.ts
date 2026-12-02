@@ -829,39 +829,173 @@ describe('twin start batteries with a commoned negative', () => {
   });
 });
 
-describe('remote isolator with a fused switch output', () => {
-  it('feeds the control switch from SW+ through its internal fuse, open or closed', () => {
+describe('pulse operated remote isolator (Blue Sea ML-RBS wiring)', () => {
+  type C = ReturnType<typeof makeComponent>;
+  function rig(opts: { closed?: boolean; supplyFuse?: number | false; switchFuse?: number | false; momentary?: boolean; noSwitch?: boolean; fromSwitched?: boolean } = {}) {
+    const p = newProject('t', {}, 'leisure');
+    const add = (type: Parameters<typeof makeComponent>[1], params: Record<string, unknown> = {}) => {
+      const c = makeComponent(p, type, 0, 0, params);
+      p.components.push(c);
+      return c;
+    };
+    const w = (a: C, ap: string, b: C, bp: string, len = 1) => {
+      const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
+      p.cables.push(c);
+      return c;
+    };
+    const bat = add('battery', { voltage: 12, capacityAh: 100, chemistry: 'agm' });
+    const main = add('fuse', { rating: 30 });
+    const iso = add('remote-isolator', { closed: opts.closed ?? true });
+    const load = add('dc-load', { amps: 10, voltage: 12, hoursPerDay: 1 });
+    const helm = add('control-switch', { name: 'Helm switch', switchAction: opts.momentary === false ? 'changeover' : 'centre-off' });
+    w(bat, 'pos', main, 'in', 0.1);
+    w(main, 'out', iso, 'in');
+    w(iso, 'out', load, 'pos', 2);
+    w(load, 'neg', bat, 'neg', 2);
+    // Where the control supplies are taken from: the battery, or (wrongly) the switched stud.
+    const tap: [C, string] = opts.fromSwitched ? [iso, 'out'] : [bat, 'pos'];
+    let supply: ReturnType<typeof w>;
+    if (opts.supplyFuse === false) supply = w(tap[0], tap[1], iso, 'pwr', 3);
+    else {
+      const f = add('fuse', { rating: opts.supplyFuse ?? 10, protectionType: 'blade' });
+      w(tap[0], tap[1], f, 'in', 0.15);
+      supply = w(f, 'out', iso, 'pwr', 3);
+    }
+    let feed: [C, string] = tap;
+    if (opts.switchFuse !== false) {
+      const f = add('fuse', { rating: opts.switchFuse ?? 2, protectionType: 'blade' });
+      w(tap[0], tap[1], f, 'in', 0.15);
+      feed = [f, 'out'];
+    }
+    let openWire: ReturnType<typeof w>;
+    let closeWire: ReturnType<typeof w>;
+    if (opts.noSwitch) {
+      openWire = w(helm, 'out', iso, 'open', 5);
+      w(feed[0], feed[1], helm, 'in', 5);
+      closeWire = w(feed[0], feed[1], iso, 'close', 5);
+    } else {
+      w(feed[0], feed[1], helm, 'in', 5);
+      openWire = w(helm, 'out', iso, 'open', 5);
+      closeWire = w(helm, 'nc', iso, 'close', 5);
+    }
+    w(iso, 'gnd', bat, 'neg', 1);
+    const a = analyse(p);
+    const remote = a.checks.filter((c) => c.id.startsWith('remote-')).map((c) => c.id.replace(`-${iso.id}`, ''));
+    return { p, a, iso, helm, load, supply, openWire, closeWire, remote };
+  }
+
+  it('has a 24 hour supply, OPEN, CLOSE, LED and ground terminals and no switch supply output', () => {
+    const { iso } = rig();
+    expect(portsOf(iso).map((x) => x.id)).toEqual(['in', 'out', 'pwr', 'open', 'close', 'led', 'gnd']);
+    const contactor = makeComponent(newProject('t', {}, 'leisure'), 'remote-isolator', 0, 0, { latching: false });
+    expect(portsOf(contactor).map((x) => x.id)).toEqual(['in', 'out', 'ctrl', 'gnd']);
+  });
+
+  it('accepts the maker\'s wiring: two external fuses and a momentary centre-off switch', () => {
     for (const closed of [true, false]) {
-      const p = newProject('t', {}, 'leisure');
-      const bat = makeComponent(p, 'battery', 0, 0, { voltage: 12, capacityAh: 100, chemistry: 'agm' });
-      const main = makeComponent(p, 'fuse', 0, 0, { rating: 30 });
-      const iso = makeComponent(p, 'remote-isolator', 0, 0, { closed, controlFuseA: 2 });
-      const helm = makeComponent(p, 'control-switch', 0, 0, {});
-      const load = makeComponent(p, 'dc-load', 0, 0, { amps: 10, voltage: 12, hoursPerDay: 1 });
-      p.components.push(bat, main, iso, helm, load);
-      const w = (a: typeof bat, ap: string, b: typeof bat, bp: string, len = 1) => {
-        const c = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM: len });
-        p.cables.push(c);
-        return c;
-      };
-      w(bat, 'pos', main, 'in', 0.1);
-      w(main, 'out', iso, 'in');
-      w(iso, 'out', load, 'pos', 2);
-      w(load, 'neg', bat, 'neg', 2);
-      const toSwitch = w(iso, 'sw', helm, 'in', 5);
-      w(helm, 'out', iso, 'ctrl', 5);
-      w(iso, 'gnd', bat, 'neg', 1);
-      const a = analyse(p);
-      const control = a.loads.find((l) => l.loadId === iso.id)!;
-      expect(control.bankId).toBeDefined();
-      // Protected by the internal fuse first, with no separate fuse drawn.
-      expect(control.protection[0]).toMatchObject({ rating: 2, circuitId: 'control' });
-      expect(a.cables.find((c) => c.cableId === toSwitch.id)!.protectedBy!.rating).toBe(2);
-      expect(a.checks.some((c) => c.id.startsWith('remote-control'))).toBe(false);
+      const { a, iso, load, supply, openWire, closeWire, remote } = rig({ closed });
+      expect(remote).toEqual([]);
+      expect(a.checks.filter((c) => c.severity === 'error').map((c) => c.message)).toEqual(closed ? [] : [expect.stringContaining('no path to a battery')]);
       expect(a.checks.some((c) => c.id.startsWith('unprotected-'))).toBe(false);
-      // The main load only has a supply when the contacts are closed.
+      // Each control wire is protected by its own external fuse and sized to it, whatever the switch position.
+      expect(a.cables.find((c) => c.cableId === supply.id)!.protectedBy!.rating).toBe(10);
+      for (const wire of [openWire, closeWire]) {
+        const r = a.cables.find((c) => c.cableId === wire.id)!;
+        expect(r.protectedBy!.rating).toBe(2);
+        expect(r.provisional).toBeUndefined();
+        expect(r.ampacityA!).toBeGreaterThanOrEqual(2);
+      }
+      // The isolator's supply is live with the contacts open or closed.
+      expect(a.loads.find((l) => l.loadId === iso.id)!.bankId).toBeDefined();
       expect(Boolean(a.loads.find((l) => l.loadId === load.id)!.bankId)).toBe(closed);
     }
+  });
+
+  it('has no fuse inside: unfused control supplies are reported', () => {
+    const { a, remote, iso } = rig({ supplyFuse: false, switchFuse: false });
+    expect(remote).toEqual(expect.arrayContaining(['remote-supply-fuse', 'remote-signal-open', 'remote-signal-close']));
+    expect(a.checks.find((c) => c.id === `remote-supply-fuse-${iso.id}`)!.message).toContain('has no fuse');
+  });
+
+  it('holds the fuses to the maker\'s minimum ratings', () => {
+    expect(rig({ supplyFuse: 5 }).remote).toEqual(['remote-supply-fuse']);
+    expect(rig({ switchFuse: 1 }).remote).toEqual(['remote-signal-open', 'remote-signal-close']);
+    expect(rig({ supplyFuse: 15, switchFuse: 3 }).remote).toEqual([]);
+  });
+
+  it('asks for a momentary switch, and rejects an input that is live all the time', () => {
+    expect(rig({ momentary: false }).remote).toEqual(['remote-switch-type']);
+    const direct = rig({ noSwitch: true });
+    expect(direct.remote).toContain('remote-signal-close');
+    expect(direct.a.checks.find((c) => c.id === `remote-signal-close-${direct.iso.id}`)!.message).toContain('no switch in the way');
+  });
+
+  it('warns when the control supplies come from the switched side', () => {
+    expect(rig({ fromSwitched: true }).remote).toContain('remote-control-source');
+  });
+
+  it('lists what is not connected yet', () => {
+    const { p, iso } = rig();
+    p.cables = p.cables.filter((c) => !(c.to.component === iso.id && ['open', 'pwr'].includes(c.to.port)));
+    const msg = analyse(p).checks.find((c) => c.id === `remote-control-${iso.id}`)!.message;
+    expect(msg).toContain('the +24H supply, the OPEN input are not connected');
+    expect(msg).toContain('Neither fuse is inside the isolator');
+  });
+
+  it('lights an indicator from the LED output only while closed', () => {
+    for (const closed of [true, false]) {
+      const { p, iso } = rig({ closed });
+      const bat = p.components.find((c) => c.type === 'battery')!;
+      const lamp = makeComponent(p, 'dc-load', 0, 0, { name: 'Closed lamp', amps: 0.02, voltage: 12, hoursPerDay: 0 });
+      const f = makeComponent(p, 'fuse', 0, 0, { rating: 2 });
+      p.components.push(lamp, f);
+      p.cables.push(
+        makeCable(p, { component: bat.id, port: 'pos' }, { component: f.id, port: 'in' }, { lengthM: 0.1 }),
+        makeCable(p, { component: f.id, port: 'out' }, { component: lamp.id, port: 'pos' }),
+        makeCable(p, { component: lamp.id, port: 'neg' }, { component: iso.id, port: 'led' }),
+      );
+      expect(analyse(p).checks.some((c) => c.id === `no-return-${lamp.id}`)).toBe(!closed);
+    }
+  });
+});
+
+describe('drawings saved with the old remote isolator terminals', () => {
+  it('moves the SW+ wire to +24H and the CTRL wire to CLOSE', async () => {
+    const { migrateProject } = await import('../model/project');
+    const p = newProject('t', {}, 'leisure');
+    const iso = makeComponent(p, 'remote-isolator', 0, 0, { controlFuseA: 3 });
+    const helm = makeComponent(p, 'control-switch', 0, 0, {});
+    p.components.push(iso, helm);
+    p.cables.push(
+      makeCable(p, { component: iso.id, port: 'sw' }, { component: helm.id, port: 'in' }),
+      makeCable(p, { component: helm.id, port: 'out' }, { component: iso.id, port: 'ctrl' }),
+    );
+    migrateProject(p);
+    expect(p.cables.map((c) => [c.from.port, c.to.port])).toEqual([['pwr', 'in'], ['out', 'close']]);
+    expect(iso.params.controlFuseA).toBeUndefined();
+    // Every cable still lands on a terminal that exists, and the analysis says what is left to do.
+    const ids = new Set(portsOf(iso).map((x) => x.id));
+    expect(p.cables.every((c) => (c.from.component !== iso.id || ids.has(c.from.port)) && (c.to.component !== iso.id || ids.has(c.to.port)))).toBe(true);
+    const a = analyse(p);
+    expect(a.checks.find((c) => c.id === `remote-control-${iso.id}`)!.message).toContain('the OPEN input, the ground are not connected');
+  });
+
+  it('drops wires from terminals that disappear when the isolator type is changed', async () => {
+    (globalThis as { localStorage?: unknown }).localStorage ??= { getItem: () => null, setItem: () => undefined };
+    (globalThis as { window?: unknown }).window ??= { setTimeout: () => 0, clearTimeout: () => undefined };
+    const { useProject } = await import('../store/project');
+    const p = newProject('t', {}, 'leisure');
+    const iso = makeComponent(p, 'remote-isolator', 0, 0, {});
+    const bat = makeComponent(p, 'battery', 0, 0, {});
+    p.components.push(iso, bat);
+    p.cables.push(
+      makeCable(p, { component: bat.id, port: 'pos' }, { component: iso.id, port: 'pwr' }),
+      makeCable(p, { component: bat.id, port: 'pos' }, { component: iso.id, port: 'in' }),
+      makeCable(p, { component: iso.id, port: 'gnd' }, { component: bat.id, port: 'neg' }),
+    );
+    useProject.getState().loadProject(p);
+    useProject.getState().updateComponent(iso.id, { latching: false });
+    expect(useProject.getState().project.cables.map((c) => [c.from.port, c.to.port])).toEqual([['pos', 'in'], ['gnd', 'neg']]);
   });
 });
 

@@ -161,7 +161,13 @@ export interface ComponentParams {
   holdCurrentA?: number;
   /** Remote isolator: can be operated by hand at the switch */
   manualOverride?: boolean;
-  /** Remote isolator: rating of the internal fuse on the switch supply output, amps */
+  /** Remote isolator, pulse operated: smallest fuse the maker allows on the 24 hour supply, amps */
+  supplyFuseMinA?: number;
+  /** Remote isolator, pulse operated: smallest fuse the maker allows on the control switch supply, amps */
+  switchFuseMinA?: number;
+  /** Control switch: maintained changeover, or momentary with a centre-off rest position */
+  switchAction?: 'changeover' | 'centre-off';
+  /** @deprecated Earlier drawings modelled an internal fuse on a switch supply output. No longer used. */
   controlFuseA?: number;
   /** Remote isolator: where the control switch is */
   controlFrom?: string;

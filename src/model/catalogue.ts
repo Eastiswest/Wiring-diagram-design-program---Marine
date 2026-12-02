@@ -241,17 +241,26 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
     label: 'Remote battery isolator',
     category: 'dc-distribution',
     refPrefix: 'S',
-    width: 100,
+    width: 156,
     height: 76,
-    defaults: { name: 'Remote isolator', voltage: 12, ratedA: 300, closed: true, latching: true, holdCurrentA: 0, controlFuseA: 3, manualOverride: true, controlFrom: 'Helm' },
-    ports: () => [
-      { id: 'in', label: 'IN', kind: 'any', side: 'left', group: 'sw' },
-      { id: 'out', label: 'OUT', kind: 'any', side: 'right', group: 'sw' },
-      { id: 'sw', label: 'SW+', kind: 'dc+', side: 'bottom' },
-      { id: 'ctrl', label: 'CTRL', kind: 'dc+', side: 'bottom' },
+    defaults: { name: 'Remote isolator', voltage: 12, ratedA: 300, closed: true, latching: true, holdCurrentA: 0, supplyFuseMinA: 10, switchFuseMinA: 2, manualOverride: true, controlFrom: 'Helm' },
+    // Pulse operated (Blue Sea ML-RBS and similar): a 24 hour supply, separate OPEN and CLOSE
+    // inputs from a momentary switch, an LED output and ground. Nothing in the control wiring is
+    // fused inside the unit. A contactor has only its coil terminal and ground.
+    ports: (p) => [
+      { id: 'in', label: 'A', kind: 'any', side: 'left', group: 'sw' },
+      { id: 'out', label: 'B', kind: 'any', side: 'right', group: 'sw' },
+      ...(p.latching === false
+        ? ([{ id: 'ctrl', label: 'COIL+', kind: 'dc+', side: 'bottom' }] as PortDef[])
+        : ([
+            { id: 'pwr', label: '+24H', kind: 'dc+', side: 'bottom' },
+            { id: 'open', label: 'OPEN', kind: 'dc+', side: 'bottom' },
+            { id: 'close', label: 'CLOSE', kind: 'dc+', side: 'bottom' },
+            { id: 'led', label: 'LED', kind: 'dc-', side: 'bottom' },
+          ] as PortDef[])),
       { id: 'gnd', label: 'GND', kind: 'dc-', side: 'bottom' },
     ],
-    description: 'Battery disconnect operated from a remote control switch: a motorised or latching switch, or a contactor. SW+ is a fused supply for the control switch, taken internally from the battery (IN) side; wire it to the switch, the switch back to CTRL, and GND to negative. Counts as the battery disconnect switch. Modelled closed for circuit calculations unless set open.',
+    description: 'Battery disconnect operated from a remote control switch. Pulse operated types (Blue Sea ML-RBS) take a fused 24 hour supply on +24H, a pulse on OPEN or CLOSE from a momentary (ON)-OFF-(ON) switch that has its own fused supply, and GND to negative; the LED output sinks to ground while closed. Neither fuse is inside the unit. A contactor has a coil terminal that is held live to stay closed. Counts as the battery disconnect switch.',
   },
   'battery-selector': {
     type: 'battery-selector',
@@ -698,12 +707,12 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
     height: 56,
     defaults: { name: 'Control switch', ratedA: 10, closed: true },
     // The port ids `in` and `out` are kept from the two-terminal switch so older drawings stay wired.
-    ports: () => [
+    ports: (p) => [
       { id: 'in', label: 'COM', kind: 'any', side: 'left' },
-      { id: 'out', label: 'NO', kind: 'any', side: 'right' },
-      { id: 'nc', label: 'NC', kind: 'any', side: 'right' },
+      { id: 'out', label: p.switchAction === 'centre-off' ? '1' : 'NO', kind: 'any', side: 'right' },
+      { id: 'nc', label: p.switchAction === 'centre-off' ? '2' : 'NC', kind: 'any', side: 'right' },
     ],
-    description: 'Single-pole changeover switch for a control or load circuit: a helm switch, float switch or relay contact. Operated, COM connects to NO; released, COM connects to NC. Leave the contact you do not need unwired.',
+    description: 'Single-pole changeover switch for a control or load circuit: a helm switch, float switch or relay contact. Operated, COM connects to NO; released, COM connects to NC. Set it to centre-off momentary, (ON)-OFF-(ON), for the open/close switch of a remote battery isolator. Leave a contact you do not need unwired.',
   },
   'terminal-block': {
     type: 'terminal-block',

@@ -8,6 +8,8 @@ export interface FieldSpec {
   step?: number;
   min?: number;
   max?: number;
+  /** Shown only when this returns true for the component's settings */
+  visible?: (params: ComponentParams) => boolean;
   unit?: string;
   hint?: string;
 }
@@ -88,15 +90,26 @@ export const FIELDS: Record<ComponentType, FieldSpec[]> = {
   'battery-switch': [ratedA, { key: 'closed', label: 'Closed (on) for calculations', type: 'checkbox' }],
   'control-switch': [
     ratedA,
-    { key: 'closed', label: 'Operated (COM to NO) for calculations', type: 'checkbox', hint: 'Unticked, the switch is released and COM connects to NC. Cables on both contacts are sized for the position that loads them.' },
+    {
+      key: 'switchAction',
+      label: 'Action',
+      type: 'select',
+      options: [
+        { value: 'changeover', label: 'Changeover, maintained (COM, NO, NC)' },
+        { value: 'centre-off', label: 'Centre-off, momentary (ON)-OFF-(ON)' },
+      ],
+      hint: 'Centre-off momentary is the open/close switch for a pulse operated remote isolator: at rest neither contact is made.',
+    },
+    { key: 'closed', label: 'Operated (COM to NO) for calculations', type: 'checkbox', hint: 'Unticked, the switch is released and COM connects to NC. Cables on both contacts are sized for the position that loads them.', visible: (p) => p.switchAction !== 'centre-off' },
   ],
   'remote-isolator': [
     { ...voltage, label: 'Control voltage' },
     ratedA,
     { key: 'closed', label: 'Closed (on) for calculations', type: 'checkbox' },
-    { key: 'latching', label: 'Latching or motorised (no holding current)', type: 'checkbox', hint: 'Untick for a contactor that is held closed by its coil.' },
-    { key: 'holdCurrentA', label: 'Control / coil current', type: 'number', unit: 'A', step: 0.05, hint: 'Current in the control wire. For a non-latching contactor this is the holding current and is counted against the battery all day; for a latching type it only sizes the control wiring.' },
-    { key: 'controlFuseA', label: 'Internal fuse on SW+ output', type: 'number', unit: 'A', step: 0.5, hint: 'Protects the wiring to the control switch. Take the value from the isolator datasheet.' },
+    { key: 'latching', label: 'Pulse operated, latching (separate OPEN and CLOSE inputs)', type: 'checkbox', hint: 'As Blue Sea ML-RBS. Untick for a contactor held closed by its coil, which has a single COIL+ terminal. Changing this removes wires from terminals that no longer exist.' },
+    { key: 'holdCurrentA', label: 'Control / coil current', type: 'number', unit: 'A', step: 0.05, min: 0, hint: 'For a contactor this is the holding current and is counted against the battery all day. For a pulse operated type it is the brief operating current on the +24H supply; leave 0 to size that wire from its fuse.' },
+    { key: 'supplyFuseMinA', label: 'Minimum fuse, +24H supply', type: 'number', unit: 'A', step: 0.5, min: 0, hint: 'The fuse is external, at the battery end. Blue Sea ML-RBS: 10 A minimum.', visible: (p) => p.latching !== false },
+    { key: 'switchFuseMinA', label: 'Minimum fuse, control switch supply', type: 'number', unit: 'A', step: 0.5, min: 0, hint: 'A separate external fuse feeding the switch common. Blue Sea ML-RBS: 2 A minimum.', visible: (p) => p.latching !== false },
     { key: 'manualOverride', label: 'Can be operated by hand at the switch', type: 'checkbox' },
     { key: 'controlFrom', label: 'Controlled from', type: 'text' },
   ],

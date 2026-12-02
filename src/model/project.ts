@@ -68,6 +68,26 @@ export function makeCable(project: Project, from: Cable['from'], to: Cable['to']
   return { id: uid('w'), from, to, params: defaultCableParams(project, overrides) };
 }
 
+/**
+ * Bring a project saved by an earlier version up to date, in place.
+ *
+ * Remote isolators were drawn with an internally fused SW+ output and a single CTRL input.
+ * Pulse operated units have neither: the old SW+ wire becomes the +24H supply and the old
+ * CTRL wire becomes the CLOSE input, so nothing drawn is lost. A contactor never had a
+ * supply output, so its old SW+ wire lands on the battery-side stud it was fed from.
+ */
+export function migrateProject(project: Project): Project {
+  for (const c of project.components) {
+    if (c.type !== 'remote-isolator') continue;
+    const map: Record<string, string> = c.params.latching === false ? { sw: 'in' } : { sw: 'pwr', ctrl: 'close' };
+    for (const w of project.cables) {
+      for (const end of [w.from, w.to]) if (end.component === c.id && map[end.port]) end.port = map[end.port];
+    }
+    delete c.params.controlFuseA;
+  }
+  return project;
+}
+
 /** Validate a parsed JSON object as a project. Returns an error message when it is not one. */
 export function validateProject(obj: unknown): string | undefined {
   if (!obj || typeof obj !== 'object') return 'File is not a project.';

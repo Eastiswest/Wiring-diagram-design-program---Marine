@@ -166,36 +166,34 @@ function BaseSymbol({ component, width, height }: Props): ReactElement {
     case 'remote-isolator': {
       const y = 28;
       const open = p.closed === false;
-      const coilY = 46;
-      // Terminals along the bottom: SW+ (fused switch supply), CTRL, GND.
-      const swX = width / 4;
-      const ctrlX = width / 2;
-      const gndX = (3 * width) / 4;
-      const coilX = (ctrlX + gndX) / 2;
+      const boxY = 46;
+      // Control terminals along the bottom, spaced as the ports are.
+      const pulse = p.latching !== false;
+      const names = pulse ? ['+', 'O', 'C', 'L', '-'] : ['+', '-'];
+      const xs = names.map((_, i) => (width * (i + 1)) / (names.length + 1));
+      const left = xs[0] - 9;
+      const right = xs[xs.length - 1] + 9;
       return (
         <g>
           <Box width={width} height={height} />
           {ref}
-          <Text x={cx - 4} y={12} size={6}>REMOTE</Text>
+          <Text x={cx} y={12} size={6}>{pulse ? 'REMOTE · PULSE' : 'REMOTE · CONTACTOR'}</Text>
           <Text x={width - 4} y={12} size={9} anchor="end">{`${p.ratedA ?? ''} A`}</Text>
           <line x1={8} y1={y} x2={cx - 10} y2={y} stroke={stroke} strokeWidth={2} />
           <line x1={cx - 10} y1={y} x2={cx + 10} y2={open ? y - 11 : y - 3} stroke={stroke} strokeWidth={2} />
           <line x1={cx + 10} y1={y} x2={width - 8} y2={y} stroke={stroke} strokeWidth={2} />
           <circle cx={cx - 10} cy={y} r={2.5} fill={stroke} />
           <circle cx={cx + 10} cy={y} r={2.5} fill={stroke} />
-          {/* Internal fuse from the battery side to the switch supply terminal */}
-          <line x1={swX} y1={y} x2={swX} y2={height} stroke={stroke} strokeWidth={1.2} />
-          <circle cx={swX} cy={y} r={1.8} fill={stroke} />
-          <rect x={swX - 3.5} y={coilY - 2} width={7} height={15} fill={fill} stroke={stroke} strokeWidth={1.2} />
-          <line x1={swX} y1={coilY - 2} x2={swX} y2={coilY + 13} stroke={stroke} strokeWidth={1} />
-          {/* Actuator coil between CTRL and GND */}
-          <line x1={cx} y1={y - 2} x2={cx} y2={coilY - 6} stroke={stroke} strokeDasharray="2 2" />
-          <line x1={cx} y1={coilY - 6} x2={coilX} y2={coilY - 6} stroke={stroke} strokeDasharray="2 2" />
-          <line x1={coilX} y1={coilY - 6} x2={coilX} y2={coilY} stroke={stroke} strokeDasharray="2 2" />
-          <rect x={coilX - 9} y={coilY} width={18} height={10} fill="none" stroke={stroke} strokeWidth={1.5} />
-          <line x1={coilX - 9} y1={coilY + 10} x2={coilX + 9} y2={coilY} stroke={stroke} strokeWidth={1} />
-          <polyline points={`${coilX - 9},${coilY + 5} ${ctrlX},${coilY + 5} ${ctrlX},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
-          <polyline points={`${coilX + 9},${coilY + 5} ${gndX},${coilY + 5} ${gndX},${height}`} fill="none" stroke={stroke} strokeWidth={1.2} />
+          {/* Actuator, mechanically linked to the contact, with a lead to each control terminal. No fuse inside. */}
+          <line x1={cx} y1={y - 2} x2={cx} y2={boxY} stroke={stroke} strokeDasharray="2 2" />
+          <rect x={left} y={boxY} width={right - left} height={12} fill="none" stroke={stroke} strokeWidth={1.5} />
+          {pulse ? null : <line x1={left} y1={boxY + 12} x2={right} y2={boxY} stroke={stroke} strokeWidth={1} />}
+          {xs.map((x, i) => (
+            <g key={names[i] + i}>
+              <line x1={x} y1={boxY + 12} x2={x} y2={height} stroke={stroke} strokeWidth={1.2} />
+              {pulse ? <Text x={x} y={boxY + 9} size={7}>{names[i]}</Text> : null}
+            </g>
+          ))}
         </g>
       );
     }
@@ -502,6 +500,7 @@ function BaseSymbol({ component, width, height }: Props): ReactElement {
       );
     case 'control-switch': {
       // Changeover contact: COM on the left, NO above NC on the right, in line with the terminals.
+      const centreOff = p.switchAction === 'centre-off';
       const released = p.closed === false;
       const yNo = height / 3;
       const yNc = (2 * height) / 3;
@@ -509,7 +508,8 @@ function BaseSymbol({ component, width, height }: Props): ReactElement {
         <g>
           <Box width={width} height={height} />
           <line x1={6} y1={cy} x2={cx - 9} y2={cy} stroke={stroke} strokeWidth={1.5} />
-          <line x1={cx - 9} y1={cy} x2={cx + 9} y2={released ? yNc : yNo} stroke={stroke} strokeWidth={1.5} />
+          {/* A centre-off momentary switch rests between its two contacts. */}
+          <line x1={cx - 9} y1={cy} x2={centreOff ? cx + 7 : cx + 9} y2={centreOff ? cy : released ? yNc : yNo} stroke={stroke} strokeWidth={1.5} />
           <line x1={cx + 9} y1={yNo} x2={width - 6} y2={yNo} stroke={stroke} strokeWidth={1.5} />
           <line x1={cx + 9} y1={yNc} x2={width - 6} y2={yNc} stroke={stroke} strokeWidth={1.5} />
           <circle cx={cx - 9} cy={cy} r={2} fill={stroke} />

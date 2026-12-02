@@ -280,6 +280,13 @@ function switchingVariants(project: Project): { label: string; project: Project;
   const name = (c: Component) => `${c.ref} ${c.params.name}`;
   // A changeover switch with both contacts in use: the contact that is open as drawn still needs sizing.
   for (const sw of project.components.filter((c) => c.type === 'control-switch')) {
+    if (sw.params.switchAction === 'centre-off') {
+      // A momentary centre-off switch makes neither contact as drawn: check each throw.
+      for (const [position, port] of [['1', 'out'], ['2', 'nc']] as const) {
+        if (wired(sw.id, 'in') && wired(sw.id, port)) variants.push({ label: `${name(sw)} held in position ${position}`, project: withParams(new Map([[sw.id, { position }]])), contact: true });
+      }
+      continue;
+    }
     const operated = sw.params.closed !== false;
     if (!wired(sw.id, 'in') || !wired(sw.id, operated ? 'nc' : 'out')) continue;
     variants.push({ label: `${name(sw)} ${operated ? 'released' : 'operated'}`, project: withParams(new Map([[sw.id, { closed: !operated }]])), contact: true });
@@ -556,6 +563,11 @@ export function analyseAsDrawn(project: Project): Analysis {
       const name = `${c.ref} ${c.params.name}`;
       switch (c.type) {
         case 'control-switch': {
+          if (c.params.switchAction === 'centre-off') {
+            if ((has(c.id, 'out') || has(c.id, 'nc')) && !has(c.id, 'in')) reasons.push(`${name} is a momentary switch at rest, so neither contact is made`);
+            else open(c, 'in', 'COM');
+            break;
+          }
           const operated = c.params.closed !== false;
           const made = operated ? 'out' : 'nc';
           const broken = operated ? 'nc' : 'out';
@@ -640,8 +652,10 @@ export function analyseAsDrawn(project: Project): Analysis {
 
   // ---- DC loads (incl. inverters and converters as loads) -----------------
   const isWired = (id: string, port: string) => project.cables.some((w) => (w.from.component === id && w.from.port === port) || (w.to.component === id && w.to.port === port));
-  /** A remote isolator's control circuit is a load once its control or ground terminal is wired. */
-  const controlWired = (c: Component) => c.type === 'remote-isolator' && (isWired(c.id, 'ctrl') || isWired(c.id, 'gnd'));
+  /** The positive terminal that powers a remote isolator: its 24 hour supply if pulse operated, its coil if a contactor. */
+  const controlPort = (c: Component) => (c.params.latching === false ? 'ctrl' : 'pwr');
+  /** A remote isolator's control circuit is a load once its supply or ground terminal is wired. */
+  const controlWired = (c: Component) => c.type === 'remote-isolator' && (isWired(c.id, controlPort(c)) || isWired(c.id, 'gnd'));
   const dcLoadComponents = comps.filter((c) => isDcLoad(c.type) || c.type === 'inverter' || c.type === 'inverter-charger' || c.type === 'dcdc' || controlWired(c));
 
   // A battery is always the preferred supply. Only when no battery is reachable
@@ -725,7 +739,7 @@ export function analyseAsDrawn(project: Project): Analysis {
       currentA = lc.currentA;
       watts = lc.watts;
     }
-    const posPort = c.type === 'dcdc' ? 'inpos' : c.type === 'remote-isolator' ? 'ctrl' : 'pos';
+    const posPort = c.type === 'dcdc' ? 'inpos' : c.type === 'remote-isolator' ? controlPort(c) : 'pos';
     const negPort = c.type === 'dcdc' ? 'inneg' : c.type === 'remote-isolator' ? 'gnd' : 'neg';
     const { supply, ret } = traceDc(c, posPort, negPort);
     const supplyVoltage = c.type === 'dcdc' ? (p.inputVoltage ?? voltage) : voltage;
@@ -780,7 +794,7 @@ export function analyseAsDrawn(project: Project): Analysis {
       checks.push({
         id: `no-supply-${c.id}`,
         severity: 'error',
-        message: `${c.ref} ${p.name}: positive terminal has no path to a battery or DC-DC output.${explainNoSource(portKey(c.id, posPort), c.id)}${affected.length ? ' Until then its cables are sized provisionally.' : ''}`,
+        message: `${c.ref} ${p.name}: ${c.type === 'remote-isolator' ? (posPort === 'pwr' ? 'the +24H control supply' : 'the coil terminal') : 'positive terminal'} has no path to a battery or DC-DC output.${explainNoSource(portKey(c.id, posPort), c.id)}${affected.length ? ' Until then its cables are sized provisionally.' : ''}`,
         componentIds: [c.id],
         cableIds: affected,
         standard: 'general',
@@ -970,6 +984,30 @@ export function analyseAsDrawn(project: Project): Analysis {
       watts += chargerInW;
     }
     loads.push(makeAcLoad(c, currentA, watts, 0, `${p.name} (AC input)`, ['inL', 'inN', 'inPE']));
+  }
+
+  // ---- Remote isolator OPEN and CLOSE inputs --------------------------------
+  // These carry a pulse from a momentary switch, so there is no path as drawn. Follow them
+  // through the control switch in any position to find the fuse that protects the wiring.
+  const pulseIsolators = comps.filter((c) => c.type === 'remote-isolator' && c.params.latching !== false);
+  const signalPaths = new Map<string, { hops: Hop[]; protection: ProtectionOnPath[] } | null>();
+  if (pulseIsolators.some((c) => isWired(c.id, 'open') || isWired(c.id, 'close'))) {
+    const controlNet = buildNetwork({
+      ...project,
+      components: comps.map((c) => (c.type === 'control-switch' ? { ...c, params: { ...c.params, position: 'both' as const } } : c)),
+    });
+    for (const iso of pulseIsolators) {
+      for (const port of ['open', 'close']) {
+        if (!isWired(iso.id, port)) continue;
+        const path = trace(controlNet, portKey(iso.id, port), (_k, comp, pd) => comp.type === 'battery' && pd.id === 'pos');
+        if (!path) {
+          signalPaths.set(`${iso.id}:${port}`, null);
+          continue;
+        }
+        assignProtection(controlNet, path.hops, protectionOnCable);
+        signalPaths.set(`${iso.id}:${port}`, { hops: path.hops, protection: protectionOnPath(controlNet, path.hops) });
+      }
+    }
   }
 
   // ---- Charging sources ---------------------------------------------------
@@ -1651,35 +1689,117 @@ export function analyseAsDrawn(project: Project): Analysis {
       });
     }
     const isBatPos = (_k: string, comp: Component, port: { id: string }) => comp.type === 'battery' && port.id === 'pos';
-    const ctrl = isWired(sw.id, 'ctrl');
+    const pulse = p.latching !== false;
+    const supplyPort = controlPort(sw);
+    const ctrl = isWired(sw.id, supplyPort);
     const gnd = isWired(sw.id, 'gnd');
-    if (!ctrl || !gnd) {
+    const label = `${sw.ref} ${p.name}`;
+    const supplyMin = p.supplyFuseMinA ?? 10;
+    const switchMin = p.switchFuseMinA ?? 2;
+    const missing = [
+      !ctrl ? (pulse ? 'the +24H supply' : 'the coil wire') : '',
+      pulse && !isWired(sw.id, 'open') ? 'the OPEN input' : '',
+      pulse && !isWired(sw.id, 'close') ? 'the CLOSE input' : '',
+      !gnd ? 'the ground' : '',
+    ].filter(Boolean);
+    if (missing.length) {
       checks.push({
         id: `remote-control-${sw.id}`,
         severity: 'warning',
-        message: `${sw.ref} ${p.name}: ${!ctrl && !gnd ? 'the control wire and the ground are' : !ctrl ? 'the control wire is' : 'the ground is'} not connected. Wire SW+ to the control switch, the switch back to CTRL, and GND to battery negative.`,
+        message: pulse
+          ? `${label}: ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not connected. Wire battery positive through a fuse (${supplyMin} A minimum) to +24H; battery positive through its own fuse (${switchMin} A minimum) to the common of a momentary (ON)-OFF-(ON) switch; the two switch contacts to OPEN and CLOSE; and GND to battery negative. Neither fuse is inside the isolator.`
+          : `${label}: ${missing.join(' and ')} ${missing.length > 1 ? 'are' : 'is'} not connected. Feed the control switch from a fused positive, wire the switch to COIL+, and GND to battery negative.`,
         componentIds: [sw.id],
         cableIds: [],
         standard: 'general',
       });
     }
+    /** Does this path run through the isolator's own main contacts? */
+    const viaOwnContacts = (hops: Hop[] | undefined) =>
+      (hops ?? []).some((h) => {
+        if (h.cableId) return false;
+        const a = splitKey(h.from);
+        const b = splitKey(h.to);
+        return a.component === sw.id && b.component === sw.id && [a.port, b.port].sort().join() === 'in,out';
+      });
+    const smallest = (list: ProtectionOnPath[]) => (list.length ? list.reduce((a, b) => (a.rating <= b.rating ? a : b)) : undefined);
     // The control supply must not come through the isolator's own contacts.
-    const controlPath = ctrl ? trace(net, portKey(sw.id, 'ctrl'), isBatPos) : undefined;
-    const throughContacts = (controlPath?.hops ?? []).some((h) => {
-      if (h.cableId) return false;
-      const a = splitKey(h.from);
-      const b = splitKey(h.to);
-      return a.component === sw.id && b.component === sw.id && [a.port, b.port].sort().join() === 'in,out';
-    });
-    if (throughContacts) {
+    const controlPath = ctrl ? trace(net, portKey(sw.id, supplyPort), isBatPos) : undefined;
+    const closePath = pulse ? signalPaths.get(`${sw.id}:close`) : undefined;
+    if (viaOwnContacts(controlPath?.hops) || viaOwnContacts(closePath?.hops)) {
       checks.push({
         id: `remote-control-source-${sw.id}`,
         severity: 'warning',
-        message: `${sw.ref} ${p.name}: the control supply is taken from the switched side of the isolator. Once it opens it loses its own control supply and cannot be closed again remotely. Feed the control switch from the isolator's fused SW+ output or from the battery side.`,
+        message: `${label}: the control supply is taken from the switched side of the isolator. Once it opens it loses its own control supply and cannot be closed again remotely. Take the control supplies from the battery side.`,
         componentIds: [sw.id],
         cableIds: [],
         standard: 'general',
       });
+    }
+    if (pulse) {
+      // Nothing in the control wiring is fused inside the unit, so each supply needs a fuse of at least the maker's minimum.
+      if (controlPath) {
+        const fuse = smallest(protectionOnPath(net, controlPath.hops));
+        if (!fuse || fuse.rating < supplyMin) {
+          checks.push({
+            id: `remote-supply-fuse-${sw.id}`,
+            severity: 'warning',
+            message: fuse
+              ? `${label}: the +24H supply is protected by ${fuse.ref} at ${fuse.rating} A, below the ${supplyMin} A minimum for this isolator. It may blow when the switch operates.`
+              : `${label}: the +24H supply has no fuse. The isolator has none inside; fit one of at least ${supplyMin} A at the battery end.`,
+            componentIds: [sw.id],
+            cableIds: cablesOn(controlPath.hops),
+            standard: 'general',
+          });
+        }
+      }
+      const switchTypes = new Set<string>();
+      for (const port of ['open', 'close'] as const) {
+        const name = port.toUpperCase();
+        const path = signalPaths.get(`${sw.id}:${port}`);
+        if (path === undefined) continue; // not wired; reported above
+        if (path === null) {
+          checks.push({
+            id: `remote-signal-${port}-${sw.id}`,
+            severity: 'warning',
+            message: `${label}: the ${name} input is wired but has no path to battery positive in any switch position. It needs a fused positive through one contact of the control switch.`,
+            componentIds: [sw.id],
+            cableIds: [],
+            standard: 'general',
+          });
+          continue;
+        }
+        const switches = path.hops.filter((h) => !h.cableId).map((h) => byId.get(splitKey(h.from).component)).filter((c): c is Component => c?.type === 'control-switch');
+        for (const c of switches) switchTypes.add(c.params.switchAction === 'centre-off' ? 'momentary' : 'maintained');
+        const fuse = smallest(path.protection);
+        const problem = !switches.length
+          ? `is connected to battery positive with no switch in the way, so it is driven all the time. It takes a pulse from one contact of a momentary switch`
+          : !fuse
+            ? `has no fuse in its supply. The isolator has none inside; fit one of at least ${switchMin} A where the control switch supply leaves the battery`
+            : fuse.rating < switchMin
+              ? `is protected by ${fuse.ref} at ${fuse.rating} A, below the ${switchMin} A minimum for the control switch supply`
+              : '';
+        if (problem) {
+          checks.push({
+            id: `remote-signal-${port}-${sw.id}`,
+            severity: 'warning',
+            message: `${label}: the ${name} input ${problem}.`,
+            componentIds: [sw.id],
+            cableIds: cablesOn(path.hops),
+            standard: 'general',
+          });
+        }
+      }
+      if (switchTypes.has('maintained')) {
+        checks.push({
+          id: `remote-switch-type-${sw.id}`,
+          severity: 'warning',
+          message: `${label} is pulse operated: OPEN and CLOSE take a brief pulse from a momentary centre-off switch, (ON)-OFF-(ON). The switch drawn is a maintained changeover, which holds one input live all the time. Blue Sea state that the ML-RBS ignores its remote inputs for about 10 seconds after one has been held for 5 seconds. Set the switch's action to centre-off momentary, or use an isolator made for a maintained switch.`,
+          componentIds: [sw.id],
+          cableIds: [],
+          standard: 'general',
+        });
+      }
     }
     if (hold > 0 && p.closed !== false && !ctrl && !gnd) {
       const isBat = isBatPos;
