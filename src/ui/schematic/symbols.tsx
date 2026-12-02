@@ -501,16 +501,21 @@ function BaseSymbol({ component, width, height }: Props): ReactElement {
         </g>
       );
     case 'control-switch': {
-      const open = p.closed === false;
+      // Changeover contact: COM on the left, NO above NC on the right, in line with the terminals.
+      const released = p.closed === false;
+      const yNo = height / 3;
+      const yNc = (2 * height) / 3;
       return (
         <g>
           <Box width={width} height={height} />
-          <line x1={6} y1={cy + 4} x2={cx - 9} y2={cy + 4} stroke={stroke} strokeWidth={1.5} />
-          <line x1={cx - 9} y1={cy + 4} x2={cx + 9} y2={open ? cy - 7 : cy + 1} stroke={stroke} strokeWidth={1.5} />
-          <line x1={cx + 9} y1={cy + 4} x2={width - 6} y2={cy + 4} stroke={stroke} strokeWidth={1.5} />
-          <circle cx={cx - 9} cy={cy + 4} r={2} fill={stroke} />
-          <circle cx={cx + 9} cy={cy + 4} r={2} fill={stroke} />
-          <Text x={cx} y={11} size={8} weight={600}>{component.ref}</Text>
+          <line x1={6} y1={cy} x2={cx - 9} y2={cy} stroke={stroke} strokeWidth={1.5} />
+          <line x1={cx - 9} y1={cy} x2={cx + 9} y2={released ? yNc : yNo} stroke={stroke} strokeWidth={1.5} />
+          <line x1={cx + 9} y1={yNo} x2={width - 6} y2={yNo} stroke={stroke} strokeWidth={1.5} />
+          <line x1={cx + 9} y1={yNc} x2={width - 6} y2={yNc} stroke={stroke} strokeWidth={1.5} />
+          <circle cx={cx - 9} cy={cy} r={2} fill={stroke} />
+          <circle cx={cx + 9} cy={yNo} r={2} fill={stroke} />
+          <circle cx={cx + 9} cy={yNc} r={2} fill={stroke} />
+          <Text x={cx - 4} y={10} size={8} weight={600}>{component.ref}</Text>
           <Text x={cx} y={height + 11} size={8}>{p.name}</Text>
         </g>
       );

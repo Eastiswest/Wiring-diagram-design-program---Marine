@@ -270,14 +270,20 @@ const WORST_CASE_FINDINGS = ['cable-overload-', 'cable-underprotected-', 'vd-', 
  * isolator (an emergency parallel link) closed with one of the normally closed ones
  * opened, which is how a link is used when a battery is flat or isolated.
  */
-function switchingVariants(project: Project): { label: string; project: Project }[] {
+function switchingVariants(project: Project): { label: string; project: Project; contact?: boolean }[] {
   const wired = (id: string, port: string) => project.cables.some((w) => (w.from.component === id && w.from.port === port) || (w.to.component === id && w.to.port === port));
   const withParams = (changes: Map<string, Partial<Component['params']>>): Project => ({
     ...project,
     components: project.components.map((c) => (changes.has(c.id) ? { ...c, params: { ...c.params, ...changes.get(c.id) } } : c)),
   });
-  const variants: { label: string; project: Project }[] = [];
+  const variants: { label: string; project: Project; contact?: boolean }[] = [];
   const name = (c: Component) => `${c.ref} ${c.params.name}`;
+  // A changeover switch with both contacts in use: the contact that is open as drawn still needs sizing.
+  for (const sw of project.components.filter((c) => c.type === 'control-switch')) {
+    const operated = sw.params.closed !== false;
+    if (!wired(sw.id, 'in') || !wired(sw.id, operated ? 'nc' : 'out')) continue;
+    variants.push({ label: `${name(sw)} ${operated ? 'released' : 'operated'}`, project: withParams(new Map([[sw.id, { closed: !operated }]])), contact: true });
+  }
   for (const sel of project.components.filter((c) => isSelector(c.type))) {
     const current = sel.params.position ?? (sel.type === 'battery-selector' ? 'both' : '1');
     for (const position of ['1', '2'] as const) {
@@ -299,6 +305,114 @@ function switchingVariants(project: Project): { label: string; project: Project 
   return variants.slice(0, 24);
 }
 
+/** Derive a bank's autonomy and charge figures from its loads and sources, and return the findings on them. */
+function bankFindings(bank: BankAnalysis, rb: RulebookSettings): CheckResult[] {
+  const checks: CheckResult[] = [];
+  const dod = rb.dodByChemistry[bank.chemistry as keyof typeof rb.dodByChemistry] ?? 0.5;
+  bank.usableAh = bank.capacityAh * dod;
+  bank.autonomyDays = bank.dailyAh > 0 ? bank.usableAh / bank.dailyAh : Infinity;
+  bank.averageLoadA = bank.dailyAh / 24;
+  bank.peakRuntimeHours = bank.peakLoadA > 0 ? bank.usableAh / bank.peakLoadA : Infinity;
+  bank.chargeRateC = bank.capacityAh > 0 ? bank.chargerCurrentA / bank.capacityAh : 0;
+  const timed = bank.chargeSources.filter((x) => x.hoursPerDay !== undefined);
+  bank.chargeHoursMissing = timed.length < bank.chargeSources.length;
+  bank.chargeAhPerDay = timed.length ? timed.reduce((sum, x) => sum + x.amps * (x.hoursPerDay ?? 0), 0) : undefined;
+  if (bank.dailyAh > 0 && bank.autonomyDays < rb.autonomyDays) {
+    const hoursLeft = bank.autonomyDays * 24;
+    const lasts = hoursLeft < 48 ? `${hoursLeft.toFixed(1)} h` : `${bank.autonomyDays.toFixed(1)} days`;
+    const covered = bank.chargeAhPerDay !== undefined && bank.chargeAhPerDay >= bank.dailyAh;
+    let charging: string;
+    if (bank.chargeCurrentA === 0) {
+      charging = 'No charging source reaches this bank.';
+    } else if (bank.chargeAhPerDay === undefined) {
+      charging =
+        `Charging sources can deliver ${bank.chargeCurrentA.toFixed(0)} A, ${bank.chargeCurrentA >= bank.peakLoadA ? 'more' : 'less'} than the ${bank.peakLoadA.toFixed(0)} A peak load, ` +
+        'so the bank holds up while they run. To credit that in the daily balance, enter running hours per day on the charging sources.';
+    } else if (covered) {
+      charging = `Charging returns up to ${bank.chargeAhPerDay.toFixed(0)} Ah/day, more than the loads take, so the bank is sustained as long as the sources run for the hours entered.`;
+    } else {
+      charging = `Charging returns only ${bank.chargeAhPerDay.toFixed(0)} Ah/day${bank.chargeHoursMissing ? ' from the sources with running hours entered' : ''}, less than the loads take.`;
+    }
+    checks.push({
+      id: `bank-autonomy-${bank.bankId}`,
+      severity: covered ? 'info' : 'warning',
+      message:
+        `${bank.name}: loads take ${bank.dailyAh.toFixed(0)} Ah/day (average ${bank.averageLoadA.toFixed(1)} A, peak ${bank.peakLoadA.toFixed(0)} A). ` +
+        `With no charging the ${bank.usableAh.toFixed(0)} Ah usable lasts ${lasts}, below the ${rb.autonomyDays} day target. ${charging}`,
+      componentIds: bank.batteryIds,
+      cableIds: [],
+      standard: 'BMEA',
+    });
+  }
+  if (bank.chemistry !== 'lifepo4' && bank.chargeRateC > 0.3) {
+    checks.push({
+      id: `bank-charge-high-${bank.bankId}`,
+      severity: 'warning',
+      message: `${bank.name}: regulated charger current ${bank.chargerCurrentA.toFixed(0)} A is ${(bank.chargeRateC * 100).toFixed(0)} % of capacity, above the usual 30 % limit for lead-acid (alternator output excluded).`,
+      componentIds: bank.batteryIds,
+      cableIds: [],
+      standard: 'BMEA',
+    });
+  }
+  if (bank.chargeCurrentA === 0 && bank.loads.length) {
+    checks.push({
+      id: `bank-no-charge-${bank.bankId}`,
+      severity: 'info',
+      message: `${bank.name} has loads but no charging source connected.`,
+      componentIds: bank.batteryIds,
+      cableIds: [],
+      standard: 'general',
+    });
+  }
+  return checks;
+}
+
+/**
+ * A load on the contact of a changeover switch that is open as drawn has no supply
+ * in that position. It is a complete circuit in the other position, so take its
+ * result from there: no "no supply" error, real cable sizes, and its consumption
+ * counted on the bank that feeds it.
+ */
+function adoptSwitchedLoads(base: Analysis, alt: Analysis, label: string, rb: RulebookSettings) {
+  const altCables = new Map(alt.cables.map((c) => [c.cableId, c]));
+  const touched = new Set<BankAnalysis>();
+  for (let i = 0; i < base.loads.length; i++) {
+    const load = base.loads[i];
+    if (!load.incomplete) continue;
+    const other = alt.loads.find((l) => l.loadId === load.loadId && l.name === load.name && l.kind === load.kind);
+    if (!other || other.incomplete) continue;
+    base.loads[i] = other;
+    const prefixes = load.kind === 'ac' ? ['ac-no-supply-', 'ac-no-neutral-', 'ac-no-pe-'] : ['no-supply-', 'no-return-'];
+    const stale = new Set(prefixes.map((p) => `${p}${load.loadId}`).filter((id) => !alt.checks.some((c) => c.id === id)));
+    base.checks = base.checks.filter((c) => !stale.has(c.id));
+    base.checks.push({
+      id: `switched-supply-${load.loadId}`,
+      severity: 'info',
+      message: `${other.ref} ${other.name} is only supplied with ${label}. Its cables and protection are checked for that position.`,
+      componentIds: [load.loadId],
+      cableIds: [],
+      standard: 'general',
+    });
+    // Cables that were only a provisional guess as drawn take their result from the complete circuit.
+    for (const r of base.cables) {
+      const v = altCables.get(r.cableId);
+      if (r.provisional && v && !v.provisional) Object.assign(r, v, { worst: undefined });
+    }
+    const bank = other.bankId ? base.banks.find((b) => b.bankId === other.bankId) : undefined;
+    if (bank && !bank.loads.some((l) => l.loadId === other.loadId && l.name === other.name)) {
+      bank.loads.push(other);
+      bank.dailyAh += other.dailyWh / bank.voltage;
+      if (!other.intermittent) bank.peakLoadA += other.currentA;
+      touched.add(bank);
+    }
+  }
+  for (const bank of touched) {
+    const ids = new Set(['bank-autonomy-', 'bank-charge-high-', 'bank-no-charge-'].map((p) => `${p}${bank.bankId}`));
+    base.checks = base.checks.filter((c) => !ids.has(c.id));
+    base.checks.push(...bankFindings(bank, rb));
+  }
+}
+
 /**
  * Analyse the design as drawn, then make sure every cable is also large enough
  * for the other switch positions: a cable on a selector's unselected input, or
@@ -318,6 +432,8 @@ export function analyse(project: Project): Analysis {
       const v = altCables.get(r.cableId);
       const cable = cableById.get(r.cableId);
       if (!v || !cable) continue;
+      // A cable whose circuit is broken in this position only has a provisional figure there.
+      if (v.provisional && !r.provisional) continue;
       const worstSoFar = r.worst ?? r;
       const larger = !r.manual && (v.csa ?? 0) > (r.csa ?? 0);
       if (larger || v.requiredA > worstSoFar.requiredA + 1e-9 || v.crankCurrentA > worstSoFar.crankCurrentA + 1e-9) {
@@ -330,6 +446,7 @@ export function analyse(project: Project): Analysis {
         r.utilisationPct = r.ampacityA > 0 ? (Math.max(r.designCurrentA, v.designCurrentA) / r.ampacityA) * 100 : undefined;
       }
     }
+    if (variant.contact) adoptSwitchedLoads(base, alt, variant.label, rb);
     for (const c of alt.checks) {
       if (known.has(c.id) || !WORST_CASE_FINDINGS.some((prefix) => c.id.startsWith(prefix))) continue;
       known.add(c.id);
@@ -438,8 +555,18 @@ export function analyseAsDrawn(project: Project): Analysis {
     for (const c of reached) {
       const name = `${c.ref} ${c.params.name}`;
       switch (c.type) {
+        case 'control-switch': {
+          const operated = c.params.closed !== false;
+          const made = operated ? 'out' : 'nc';
+          const broken = operated ? 'nc' : 'out';
+          if (has(c.id, broken) && !has(c.id, 'in')) reasons.push(`${name} is ${operated ? 'operated' : 'released'}, so its ${operated ? 'NC' : 'NO'} contact is open`);
+          else {
+            open(c, 'in', 'COM');
+            open(c, made, operated ? 'NO' : 'NC');
+          }
+          break;
+        }
         case 'battery-switch':
-        case 'control-switch':
         case 'remote-isolator':
           if (c.params.closed === false && has(c.id, 'in') !== has(c.id, 'out')) reasons.push(`${name} is set open`);
           else {
@@ -1631,64 +1758,7 @@ export function analyseAsDrawn(project: Project): Analysis {
     bank.dailyAh += l.dailyWh / bank.voltage;
     if (!l.intermittent) bank.peakLoadA += l.currentA;
   }
-  for (const bank of bankMap.values()) {
-    const dod = rb.dodByChemistry[bank.chemistry as keyof typeof rb.dodByChemistry] ?? 0.5;
-    bank.usableAh = bank.capacityAh * dod;
-    bank.autonomyDays = bank.dailyAh > 0 ? bank.usableAh / bank.dailyAh : Infinity;
-    bank.averageLoadA = bank.dailyAh / 24;
-    bank.peakRuntimeHours = bank.peakLoadA > 0 ? bank.usableAh / bank.peakLoadA : Infinity;
-    bank.chargeRateC = bank.capacityAh > 0 ? bank.chargerCurrentA / bank.capacityAh : 0;
-    const timed = bank.chargeSources.filter((x) => x.hoursPerDay !== undefined);
-    bank.chargeHoursMissing = timed.length < bank.chargeSources.length;
-    bank.chargeAhPerDay = timed.length ? timed.reduce((sum, x) => sum + x.amps * (x.hoursPerDay ?? 0), 0) : undefined;
-    if (bank.dailyAh > 0 && bank.autonomyDays < rb.autonomyDays) {
-      const hoursLeft = bank.autonomyDays * 24;
-      const lasts = hoursLeft < 48 ? `${hoursLeft.toFixed(1)} h` : `${bank.autonomyDays.toFixed(1)} days`;
-      const covered = bank.chargeAhPerDay !== undefined && bank.chargeAhPerDay >= bank.dailyAh;
-      let charging: string;
-      if (bank.chargeCurrentA === 0) {
-        charging = 'No charging source reaches this bank.';
-      } else if (bank.chargeAhPerDay === undefined) {
-        charging =
-          `Charging sources can deliver ${bank.chargeCurrentA.toFixed(0)} A, ${bank.chargeCurrentA >= bank.peakLoadA ? 'more' : 'less'} than the ${bank.peakLoadA.toFixed(0)} A peak load, ` +
-          'so the bank holds up while they run. To credit that in the daily balance, enter running hours per day on the charging sources.';
-      } else if (covered) {
-        charging = `Charging returns up to ${bank.chargeAhPerDay.toFixed(0)} Ah/day, more than the loads take, so the bank is sustained as long as the sources run for the hours entered.`;
-      } else {
-        charging = `Charging returns only ${bank.chargeAhPerDay.toFixed(0)} Ah/day${bank.chargeHoursMissing ? ' from the sources with running hours entered' : ''}, less than the loads take.`;
-      }
-      checks.push({
-        id: `bank-autonomy-${bank.bankId}`,
-        severity: covered ? 'info' : 'warning',
-        message:
-          `${bank.name}: loads take ${bank.dailyAh.toFixed(0)} Ah/day (average ${bank.averageLoadA.toFixed(1)} A, peak ${bank.peakLoadA.toFixed(0)} A). ` +
-          `With no charging the ${bank.usableAh.toFixed(0)} Ah usable lasts ${lasts}, below the ${rb.autonomyDays} day target. ${charging}`,
-        componentIds: bank.batteryIds,
-        cableIds: [],
-        standard: 'BMEA',
-      });
-    }
-    if (bank.chemistry !== 'lifepo4' && bank.chargeRateC > 0.3) {
-      checks.push({
-        id: `bank-charge-high-${bank.bankId}`,
-        severity: 'warning',
-        message: `${bank.name}: regulated charger current ${bank.chargerCurrentA.toFixed(0)} A is ${(bank.chargeRateC * 100).toFixed(0)} % of capacity, above the usual 30 % limit for lead-acid (alternator output excluded).`,
-        componentIds: bank.batteryIds,
-        cableIds: [],
-        standard: 'BMEA',
-      });
-    }
-    if (bank.chargeCurrentA === 0 && bank.loads.length) {
-      checks.push({
-        id: `bank-no-charge-${bank.bankId}`,
-        severity: 'info',
-        message: `${bank.name} has loads but no charging source connected.`,
-        componentIds: bank.batteryIds,
-        cableIds: [],
-        standard: 'general',
-      });
-    }
-  }
+  for (const bank of bankMap.values()) checks.push(...bankFindings(bank, rb));
 
   // ---- AC source analysis and shore power checks --------------------------
   const acSources: AcSourceAnalysis[] = [];

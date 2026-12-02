@@ -1231,3 +1231,85 @@ describe('bank energy budget and charging balance', () => {
     expect(a.checks.find((c) => c.id === `bank-autonomy-${bank.bankId}`)!.message).toContain('No charging source');
   });
 });
+
+describe('changeover control switch (COM, NO, NC)', () => {
+  function bilge(opts: { operated?: boolean; alarm?: boolean } = {}) {
+    const p = newProject('t', {}, 'workboat');
+    const add = (type: Parameters<typeof makeComponent>[1], params: Record<string, unknown> = {}) => {
+      const c = makeComponent(p, type, 0, 0, params);
+      p.components.push(c);
+      return c;
+    };
+    const w = (a: { id: string }, ap: string, b: { id: string }, bp: string, lengthM = 2) => {
+      const cable = makeCable(p, { component: a.id, port: ap }, { component: b.id, port: bp }, { lengthM });
+      p.cables.push(cable);
+      return cable;
+    };
+    const bat = add('battery', { voltage: 12, capacityAh: 100, chemistry: 'agm' });
+    const fuse = add('fuse', { rating: 15 });
+    const sw = add('control-switch', { name: 'Float switch', closed: opts.operated ?? true });
+    const pump = add('dc-load', { name: 'Bilge pump', amps: 8, voltage: 12, hoursPerDay: 0.5 });
+    w(bat, 'pos', fuse, 'in', 0.2);
+    w(fuse, 'out', sw, 'in');
+    const pumpFeed = w(sw, 'out', pump, 'pos');
+    w(pump, 'neg', bat, 'neg');
+    let alarm: ReturnType<typeof add> | undefined;
+    let alarmFeed: ReturnType<typeof w> | undefined;
+    if (opts.alarm) {
+      alarm = add('dc-load', { name: 'Status lamp', amps: 0.5, voltage: 12, hoursPerDay: 10 });
+      alarmFeed = w(sw, 'nc', alarm, 'pos');
+      w(alarm, 'neg', bat, 'neg');
+    }
+    return { p, a: analyse(p), bat, sw, pump, alarm, pumpFeed, alarmFeed };
+  }
+
+  it('has COM, NO and NC terminals and keeps the old port ids', () => {
+    const { sw } = bilge();
+    expect(portsOf(sw).map((x) => [x.id, x.label])).toEqual([['in', 'COM'], ['out', 'NO'], ['nc', 'NC']]);
+  });
+
+  it('feeds the NO contact when operated; drawn released, the load is noted as switched rather than broken', () => {
+    const on = bilge({ operated: true });
+    expect(on.a.loads.find((l) => l.loadId === on.pump.id)!.bankId).toBeDefined();
+    expect(on.a.checks.some((c) => c.id === `switched-supply-${on.pump.id}`)).toBe(false);
+    const off = bilge({ operated: false });
+    expect(off.a.checks.some((c) => c.id === `no-supply-${off.pump.id}`)).toBe(false);
+    expect(off.a.checks.find((c) => c.id === `switched-supply-${off.pump.id}`)!.message).toContain('only supplied with');
+    expect(off.a.cables.find((c) => c.cableId === off.pumpFeed.id)!.provisional).toBeUndefined();
+  });
+
+  it('treats a load on the other contact as a complete circuit, not an error', () => {
+    for (const operated of [true, false]) {
+      const { a, pump, alarm, pumpFeed, alarmFeed } = bilge({ operated, alarm: true });
+      expect(a.checks.filter((c) => c.id.startsWith('no-supply-'))).toHaveLength(0);
+      const switched = operated ? alarm! : pump;
+      const note = a.checks.find((c) => c.id === `switched-supply-${switched.id}`)!;
+      expect(note.severity).toBe('info');
+      expect(note.message).toContain(operated ? 'Float switch released' : 'Float switch operated');
+      for (const l of [pump, alarm!]) {
+        const load = a.loads.find((x) => x.loadId === l.id)!;
+        expect(load.incomplete).toBeFalsy();
+        expect(load.protection.map((x) => x.rating)).toEqual([15]);
+      }
+      for (const cable of [pumpFeed, alarmFeed!]) {
+        const r = a.cables.find((x) => x.cableId === cable.id)!;
+        expect(r.provisional).toBeUndefined();
+        // Each is protected by the 15 A fuse, so it must carry at least that.
+        expect(r.ampacityA!).toBeGreaterThanOrEqual(15);
+      }
+      // Both loads count on the bank: 8 A × 0.5 h + 0.5 A × 10 h.
+      expect(a.banks[0].loads).toHaveLength(2);
+      expect(a.banks[0].dailyAh).toBeCloseTo(9);
+      expect(a.banks[0].peakLoadA).toBeCloseTo(8.5);
+    }
+  });
+
+  it('never joins the NO and NC circuits to each other', () => {
+    const { p, sw, pump, alarm } = bilge({ alarm: true });
+    // Remove the supply: neither load may find the battery through the other contact.
+    p.cables = p.cables.filter((c) => !(c.to.component === sw.id && c.to.port === 'in'));
+    const a = analyse(p);
+    expect(a.checks.find((c) => c.id === `no-supply-${pump.id}`)!.message).toContain('nothing is connected to its COM terminal');
+    expect(a.checks.find((c) => c.id === `no-supply-${alarm!.id}`)!.message).toContain('is operated, so its NC contact is open');
+  });
+});

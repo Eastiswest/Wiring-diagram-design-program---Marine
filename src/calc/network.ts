@@ -45,7 +45,9 @@ function internalLinks(component: Component, ports: PortDef[]): [string, string]
   // A remote isolator feeds its control switch from the battery (IN) side through an internal fuse,
   // whether its main contacts are open or closed.
   if (component.type === 'remote-isolator') links.push(['in', 'sw']);
-  if ((component.type === 'battery-switch' || component.type === 'remote-isolator' || component.type === 'control-switch') && component.params.closed === false) return links;
+  // A changeover switch joins COM to NO when operated and COM to NC when released.
+  if (component.type === 'control-switch') return [['in', component.params.closed === false ? 'nc' : 'out']];
+  if ((component.type === 'battery-switch' || component.type === 'remote-isolator') && component.params.closed === false) return links;
   // A non-isolated DC-DC converter commons its input and output negatives.
   if (component.type === 'dcdc' && component.params.isolated === false) links.push(['inneg', 'neg']);
   // A split charge relay only joins its two sides while charging; the charging

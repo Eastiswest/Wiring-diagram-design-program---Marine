@@ -695,13 +695,15 @@ export const CATALOGUE: Record<ComponentType, ComponentDef> = {
     category: 'general',
     refPrefix: 'SW',
     width: 64,
-    height: 44,
+    height: 56,
     defaults: { name: 'Control switch', ratedA: 10, closed: true },
+    // The port ids `in` and `out` are kept from the two-terminal switch so older drawings stay wired.
     ports: () => [
-      { id: 'in', label: 'IN', kind: 'any', side: 'left', group: 'sw' },
-      { id: 'out', label: 'OUT', kind: 'any', side: 'right', group: 'sw' },
+      { id: 'in', label: 'COM', kind: 'any', side: 'left' },
+      { id: 'out', label: 'NO', kind: 'any', side: 'right' },
+      { id: 'nc', label: 'NC', kind: 'any', side: 'right' },
     ],
-    description: 'Single-pole switch for a control or load circuit, such as the helm switch for a remote isolator. Modelled closed for calculations unless set open.',
+    description: 'Single-pole changeover switch for a control or load circuit: a helm switch, float switch or relay contact. Operated, COM connects to NO; released, COM connects to NC. Leave the contact you do not need unwired.',
   },
   'terminal-block': {
     type: 'terminal-block',
